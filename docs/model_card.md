@@ -1,17 +1,38 @@
 # Model card
 
-> Preencher à medida que o projeto avança. Nada aqui deve ser inventado: o que ainda não
-> foi decidido fica marcado como **A DEFINIR**.
+> Atualizado em 14/12/2026 com o registro e o deploy (notebook 03).
 
 ## Identificação
-- **Nome no registro:** `workspace.default.modelo_passos_magicos` (config); nenhuma versão
-  registrada ainda.
-- **Versão aprovada:** nenhuma. Na execução de 14/12/2026 o candidato foi **reprovado** no
-  quality gate (ver "Avaliação").
-- **Run do MLflow de origem:** run `teste_<campeão>` com a tag `papel=campeao` no experimento
-  `/Shared/passos-magicos-mlops` (`src.train.find_champion_run` devolve o mais recente).
-- **Commit do código:** tag `git_commit` de cada run; o gate foi fixado no commit `f5f321d`,
-  antes do treino.
+- **Nome no registro:** `workspace.default.modelo_passos_magicos` (Unity Catalog).
+- **Versão servida (alias `champion`):** a **regra da distância ao corte**, registrada pelo
+  notebook 03 a partir do run `03_regra_dist_corte_servida` (tags `papel=servido`,
+  `quality_gate=referencia_vencedora`). É a versão no endpoint `passos_magicos_endpoint`.
+- **Versão reprovada, só para rastreabilidade:** o campeão do notebook 02 (gradient boosting com
+  features derivadas), registrado no mesmo modelo **sem alias**, com as tags
+  `quality_gate=reprovado`, `papel=candidato_reprovado` e a justificativa na descrição.
+- **Runs de origem:** experimento `/Shared/passos-magicos-mlops`. O run pai
+  `02_treino_e_avaliacao` tem o gate (tag `quality_gate`, artefato
+  `quality_gate_resultado.json`); o run da regra tem a tag `origem_gate_run_id` apontando para
+  ele. Os números de versão saem na execução do notebook 03 no workspace.
+- **Commit do código:** tag `git_commit` de cada run e de cada versão registrada; o gate foi
+  fixado no commit `f5f321d`, antes do treino.
+
+## Por que a regra é a versão promovida
+O gate exige que o candidato vença os dois baselines na validação **e** no teste. Nenhum
+candidato venceu a distância ao corte na validação 2023→24 (rodadas 1 e 2), então nenhum modelo
+treinado pode ser promovido, e o protocolo não permite uma terceira rodada sobre o mesmo teste.
+A versão servida é a própria referência que venceu: uma regressão logística de uma variável sobre
+a distância do INDE ao corte inferior da Pedra atual, ajustada como no `baseline_dist_corte` do
+notebook 02 (threshold escolhido na validação, coeficientes reajustados em 2022→24).
+
+| Parâmetro | Valor (base completa, execução local de 14/12/2026) |
+|---|---|
+| Intercepto | -0,077 |
+| Coeficiente da distância ao corte | -1,877 |
+| Threshold (recall ≥ 0,70 na validação) | 0,245 |
+| Distância em que o sinal acende | abaixo de 0,56 ponto de INDE do corte de baixo |
+| Validação 2023→24 | PR-AUC 0,405 · ROC-AUC 0,661 · recall 0,70 · 54% sinalizados |
+| Teste 2024→25 | PR-AUC 0,485 · ROC-AUC 0,652 · recall 0,64 · 50% sinalizados |
 
 ## Problema (Requisito 1)
 - **Objetivo:** apontar, logo após o fechamento do PEDE, quais alunos têm mais chance de cair
@@ -98,7 +119,8 @@ do notebook 02):
 - **Leitura:** com só 522 pares de treino (2022→23, sem IPP e sem histórico do ano anterior),
   nenhum candidato supera a regra simples da distância ao corte na validação. Treinados com
   2022→24, os modelos ganham dela no teste. O ganho pode existir, mas não foi demonstrado nas
-  duas janelas, que era a exigência. **Decisão: nenhum modelo treinado é promovido.**
+  duas janelas, que era a exigência. **Decisão: nenhum modelo treinado é promovido; a regra da
+  distância ao corte é a versão servida** (ver "Por que a regra é a versão promovida").
 - **Análise de erros (teste, campeão da rodada 2):** o modelo erra mais longe do corte
   (distância de 0,5 a 1,0: recall 0,52) e acerta mais perto dele (abaixo de 0,25: recall
   0,95). Na fase 3 a 5, 52% dos alunos são sinalizados para uma taxa real de 16%. Recall
@@ -109,8 +131,16 @@ do notebook 02):
 - **Importância (permutação na validação, colunas de entrada):** INDE, IEG, idade, IAA e IPV.
 
 ## Assinatura (entrada e saída)
-- **Entrada:** ver `input_schema` em `configs/config.yaml` (a confirmar com o dicionário).
-- **Saída:** `score` (0 a 1), `sinal_de_atencao` (bool), `threshold`, `aviso`.
+- **Entrada** (`input_schema` do config e assinatura no MLflow): `inde` (double, 0 a 10,
+  obrigatório) e `fase` (long, 0 a 10, obrigatório) do ano t. A Pedra atual e a distância ao
+  corte são calculadas dentro do modelo.
+- **Recusas com HTTP 400 e a lista de erros:** campo ausente, nulo, a mais (ex.: nome), tipo
+  errado, fora da faixa, INDE de Quartzo (não há Pedra inferior) e fase 11 (Casa Mágica).
+- **Saída** (um objeto por registro): `pedra_atual`, `dist_corte_inferior`,
+  `probabilidade_queda` (0 a 1), `sinal_de_atencao` (probabilidade ≥ threshold), `threshold`,
+  `leitura` (texto curto), `modelo` e `aviso` (sinal de apoio, não decisão).
+- Exemplo (aluno sintético): `{"inde": 6.15, "fase": 2}` → Ágata, 0,15 acima do corte,
+  probabilidade 0,41, sinal aceso.
 
 ## Uso responsável
 - Não usar a previsão isoladamente para decidir sobre um estudante.
@@ -125,3 +155,6 @@ do notebook 02):
   features; a calibração piora no teste.
 - Sobrevivência: só entram alunos avaliados em dois anos seguidos.
 - Regressão à média perto do corte: a distância ao corte explica boa parte do sinal.
+- A regra servida só usa a posição do INDE na faixa: não vê os indicadores nem o histórico do
+  aluno, e depende dos cortes 6, 7 e 8. Uma mudança nos cortes ou na fórmula do INDE exige
+  reajuste (ver `docs/monitoring_plan.md`).

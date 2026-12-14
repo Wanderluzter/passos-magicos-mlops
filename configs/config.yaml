@@ -1,5 +1,5 @@
 # Configuração central do pipeline.
-# Itens marcados com "A DEFINIR" dependem do treino e da decisão da equipe.
+# Decisões já tomadas ficam com a data e o motivo ao lado.
 
 project:
   name: passos-magicos-mlops
@@ -105,16 +105,16 @@ features:
   forbidden: [queda_pedra, inde_t1, pedra_ord_t1, fase_t1, ra, ra_harmonizado, ra_novo,
               ra_anterior, par, split]
 
-# Esquema de entrada aceito pelo modelo implantado (usado em src/predict.py).
-# A ALINHAR com features.numeric/categorical no notebook 02, quando o modelo for escolhido.
+# Esquema de entrada do modelo implantado (src/predict.py, src/serving.py e src/client.py).
+# Alinhado em 14/12/2026 com o modelo servido: a regra da distância ao corte, que só precisa
+# do INDE do ano t. A Pedra atual e a distância ao corte são calculadas no próprio modelo.
+# A fase entra para checar o escopo (Casa Mágica, fase 11, fica de fora) e para o
+# monitoramento por fase. Regra extra, fora do esquema: INDE abaixo do primeiro corte
+# (Quartzo) é recusado, porque não existe Pedra inferior para onde cair.
+# "example" é só o exemplo sintético da assinatura no MLflow (não é aluno real).
 input_schema:
-  IAN: {type: float, min: 0, max: 10, nullable: false}
-  IDA: {type: float, min: 0, max: 10, nullable: false}
-  IEG: {type: float, min: 0, max: 10, nullable: false}
-  IAA: {type: float, min: 0, max: 10, nullable: false}
-  IPS: {type: float, min: 0, max: 10, nullable: false}
-  IPP: {type: float, min: 0, max: 10, nullable: false}
-  fase: {type: int, min: 0, max: 9, nullable: false}
+  inde: {type: float, min: 0, max: 10, nullable: false, example: 7.3}
+  fase: {type: int, min: 0, max: 10, nullable: false, example: 2}
 
 validation:
   # Temporal: treino 2022->23, validação 2023->24, teste 2024->25 (data.pairs).

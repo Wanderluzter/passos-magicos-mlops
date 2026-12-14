@@ -8,9 +8,11 @@ previsão silenciosamente errada.
 from __future__ import annotations
 
 import math
+import numbers
 from collections.abc import Mapping
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 DISCLAIMER = (
@@ -18,10 +20,15 @@ DISCLAIMER = (
     "estudante e não substitui a avaliação da equipe."
 )
 
+def _is_bool(v: Any) -> bool:
+    return isinstance(v, (bool, np.bool_))
+
+
+# numbers.Real/Integral também aceitam os tipos do numpy (o Model Serving entrega DataFrames)
 _TYPE_CHECKS = {
-    "float": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
-    "int": lambda v: (isinstance(v, int) and not isinstance(v, bool))
-    or (isinstance(v, float) and v.is_integer()),
+    "float": lambda v: isinstance(v, numbers.Real) and not _is_bool(v),
+    "int": lambda v: (isinstance(v, numbers.Integral) and not _is_bool(v))
+    or (isinstance(v, numbers.Real) and not _is_bool(v) and float(v).is_integer()),
     "str": lambda v: isinstance(v, str),
 }
 
@@ -35,7 +42,9 @@ class InputValidationError(ValueError):
 
 
 def _is_missing(value: Any) -> bool:
-    return value is None or (isinstance(value, float) and math.isnan(value))
+    if value is None or value is pd.NA or value is pd.NaT:
+        return True
+    return isinstance(value, numbers.Real) and not _is_bool(value) and math.isnan(value)
 
 
 def validate_record(
@@ -69,6 +78,9 @@ def validate_record(
             errors.append(f"'{col}' deve ser {expected}, recebido {type(value).__name__}")
             continue
         if expected in {"float", "int"}:
+            if not math.isfinite(float(value)):
+                errors.append(f"'{col}' deve ser um número finito")
+                continue
             if "min" in spec and value < spec["min"]:
                 errors.append(f"'{col}'={value} abaixo do mínimo {spec['min']}")
             if "max" in spec and value > spec["max"]:

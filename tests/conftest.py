@@ -13,7 +13,7 @@ def schema():
 @pytest.fixture
 def valid_record():
     """Registro sintético válido para o esquema atual."""
-    return {"IAN": 5.0, "IDA": 6.5, "IEG": 7.0, "IAA": 8.0, "IPS": 6.0, "IPP": 7.5, "fase": 2}
+    return {"inde": 7.3, "fase": 2}
 
 
 # ---------------------------------------------------------------------------

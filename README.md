@@ -11,10 +11,10 @@ O ciclo completo coberto pelo projeto:
 > **Uso responsável:** as previsões são sinais de apoio à investigação pedagógica. Não são
 > rótulos definitivos sobre um estudante e não substituem a avaliação humana.
 
-> **Status:** alvo definido, etapa de dados pronta (notebook 01) e treino e avaliação prontos
-> (notebook 02). Na execução com a base completa, os candidatos foram **reprovados** no quality
-> gate nas duas rodadas (ver [Treino e avaliação](#treino-e-avaliação)). Registro e deploy:
-> notebook 03.
+> **Status:** dados (notebook 01), treino e avaliação (notebook 02) e registro, deploy e
+> inferência (notebook 03) prontos no código. Os candidatos foram **reprovados** no quality gate
+> nas duas rodadas, então a versão servida é a regra que venceu: a distância do INDE ao corte
+> inferior da Pedra (ver [Registro, deploy e consumo](#registro-deploy-e-consumo)).
 
 ---
 
@@ -22,6 +22,8 @@ O ciclo completo coberto pelo projeto:
 - [Problema](#problema)
 - [Dados](#dados)
 - [Treino e avaliação](#treino-e-avaliação)
+- [Registro, deploy e consumo](#registro-deploy-e-consumo)
+- [Monitoramento](#monitoramento)
 - [Estrutura do repositório](#estrutura-do-repositório)
 - [Como reproduzir](#como-reproduzir)
 - [Requisitos obrigatórios](#requisitos-obrigatórios)
@@ -147,6 +149,63 @@ Os números da tabela saíram do scikit-learn 1.10; outras versões mudam um pou
 boosting (com o 1.5.2 o campeão da rodada 2 é o monotônico: validação PR-AUC 0,395, teste
 0,561), sem mudar a decisão do gate.
 
+## Registro, deploy e consumo
+
+Notebook 03, `src/serving.py` e `src/client.py`.
+
+**O que é servido.** Pelo gate, nenhum modelo treinado pode ser promovido. A versão servida é a
+referência que venceu na validação: a probabilidade de queda de Pedra calculada pela distância
+do INDE ao corte inferior da Pedra atual (regressão logística de uma variável, ajustada em
+2022→24 com o threshold da validação). Ela cabe em quatro números e vai para o MLflow como um
+modelo `pyfunc` com validação de entrada e saída explicada:
+
+| | Valor (base completa) |
+|---|---|
+| Fórmula | `prob = 1 / (1 + exp(-(-0,077 - 1,877 × distância ao corte)))` |
+| Threshold | 0,245 (recall ≥ 0,70 na validação): o sinal acende a menos de 0,56 ponto do corte |
+| Validação 2023→24 | PR-AUC 0,405 · ROC-AUC 0,661 · recall 0,70 |
+| Teste 2024→25 | PR-AUC 0,485 · ROC-AUC 0,652 · recall 0,64 |
+
+**Registro no Unity Catalog** (`workspace.default.modelo_passos_magicos`): duas versões.
+O gradient boosting campeão do notebook 02 fica registrado **sem alias**, com as tags
+`quality_gate=reprovado` e `papel=candidato_reprovado` e a justificativa na descrição. A regra
+fica com o alias **`champion`** e as tags de origem (`origem_gate_run_id`, `git_commit`,
+`threshold`). Os runs são achados por nome e tag, não por ID fixo.
+
+**Deploy:** endpoint de Model Serving `passos_magicos_endpoint` (Small, scale to zero), criado ou
+atualizado pelo notebook com `mlflow.deployments`, que espera o estado READY.
+
+**Entrada e saída** (`input_schema` do config):
+
+```json
+{"dataframe_records": [{"inde": 6.15, "fase": 2}]}
+```
+
+```json
+{"predictions": [{"pedra_atual": "Ágata", "dist_corte_inferior": 0.15,
+  "probabilidade_queda": 0.4114, "sinal_de_atencao": true, "threshold": 0.2451,
+  "leitura": "Ágata, 0.15 ponto(s) acima do corte de baixo da faixa. Risco de queda acima do limite de atenção (41%).",
+  "modelo": "regra_distancia_corte",
+  "aviso": "Sinal de apoio à investigação pedagógica. Não é um rótulo definitivo sobre o estudante e não substitui a avaliação da equipe."}]}
+```
+
+**Entradas inválidas** são recusadas em duas camadas: o cliente valida antes de enviar (tipos,
+faixas, obrigatórios, campos a mais), e o modelo servido valida de novo e devolve **HTTP 400**
+com a lista de erros para quem chamar o endpoint direto. Também são recusados INDE de Quartzo
+(não há Pedra inferior) e fase 11 (Casa Mágica).
+
+**Consumo:** dentro do workspace, `src.client.score_with_mlflow([...])`; de fora,
+`python -m src.client --inde 6.15 --fase 2` com `DATABRICKS_HOST` e `DATABRICKS_TOKEN` em
+variáveis de ambiente, ou `curl` (exemplo no notebook 03, seção 8).
+
+## Monitoramento
+
+Cada chamada vai para a tabela Delta `workspace.default.pede_predictions` (sem identificador de
+aluno), incluindo as recusadas. O notebook 03 simula um ciclo com as entradas do PEDE 2024 e
+mostra volume, taxa de recusa, taxa de alerta, PSI de `inde`, distância e probabilidade contra a
+referência 2022→24 e a qualidade quando o rótulo chega. Limites, ações e privacidade em
+[`docs/monitoring_plan.md`](docs/monitoring_plan.md).
+
 ## Estrutura do repositório
 
 ```
@@ -172,9 +231,10 @@ passos-magicos-mlops/
 │   ├── pipeline.py           # etapa de dados ponta a ponta (bronze, silver, gold, qualidade)
 │   ├── train.py              # baselines, candidatos, protocolo de validação, log no MLflow
 │   ├── evaluate.py           # métricas, threshold, calibração, erros e quality gate
-│   ├── predict.py            # validação de entrada e inferência
+│   ├── predict.py            # validação de entrada
+│   ├── serving.py            # regra servida (pyfunc), registro no UC e deploy do endpoint
 │   ├── client.py             # cliente do endpoint de Model Serving (mlflow ou REST)
-│   └── monitoring.py         # PSI / drift e log de previsões
+│   └── monitoring.py         # log de previsões, PSI / drift e resumo operacional
 ├── tests/
 │   ├── test_input_validation.py
 │   ├── test_data_quality.py
@@ -182,6 +242,8 @@ passos-magicos-mlops/
 │   ├── test_features_pairs.py  # pares, alvo e vazamento (dados sintéticos)
 │   ├── test_quality_gate.py
 │   ├── test_train.py         # treino, gate e MLflow (dados sintéticos)
+│   ├── test_serving.py       # regra servida, assinatura, registro e endpoint (clientes falsos)
+│   ├── test_monitoring.py    # log de previsões e drift
 │   └── test_client.py
 ├── docs/
 │   ├── architecture.md
@@ -219,9 +281,12 @@ e coloque em `data/raw/` (a pasta é ignorada pelo Git).
    1. `01_data_quality_and_features`: ingestão em Delta, qualidade e features.
    2. `02_train_and_evaluate`: baselines, candidatos, MLflow e quality gate (lê
       `pede_features`; rode depois do 01).
-   3. `03_register_and_inference`: registro no Unity Catalog, deploy e inferência.
-5. Para consumir um endpoint de fora do workspace, copie `.env.example` para `.env`,
-   preencha localmente e rode `python -m src.client`.
+   3. `03_register_and_inference`: registro no Unity Catalog, deploy no Model Serving,
+      inferência válida e inválida, log de previsões e drift (rode depois do 02; a primeira
+      subida do endpoint leva de 10 a 20 minutos).
+5. Para consumir o endpoint de fora do workspace, copie `.env.example` para `.env`,
+   preencha localmente, carregue com `set -a; source .env; set +a` e rode
+   `python -m src.client --inde 6.15 --fase 2`.
 
 ## Requisitos obrigatórios
 
@@ -231,11 +296,11 @@ e coloque em `data/raw/` (a pasta é ignorada pelo Git).
 | 2 | Qualidade e preparação dos dados | `src/data.py`, `src/features.py`, notebook 01 | ✅ |
 | 3 | Baseline e comparação de modelos | `src/train.py`, `src/evaluate.py`, notebook 02 | ✅ (falta rodar na Databricks) |
 | 4 | Experimentos com MLflow | `src/train.py`, notebook 02 | ✅ (falta rodar na Databricks) |
-| 5 | Registro e versionamento | notebook 03 | ☐ |
+| 5 | Registro e versionamento | `src/serving.py`, notebook 03 | ✅ código (falta rodar na Databricks) |
 | 6 | Quality gate | `configs/config.yaml`, `src/evaluate.py`, notebook 02 | ✅ critérios e resultado (reprovado nas duas rodadas) |
-| 7 | Deploy e inferência (com entrada inválida) | `src/predict.py`, notebook 03, testes | ☐ |
-| 8 | Consumo demonstrável | `src/client.py`, notebook 03 | ☐ |
-| 9 | Monitoramento e governança | `src/monitoring.py`, `docs/monitoring_plan.md` | ☐ |
+| 7 | Deploy e inferência (com entrada inválida) | `src/serving.py`, `src/predict.py`, notebook 03, testes | ✅ código (falta rodar na Databricks) |
+| 8 | Consumo demonstrável | `src/client.py`, notebook 03 | ✅ código (falta rodar na Databricks) |
+| 9 | Monitoramento e governança | `src/monitoring.py`, `docs/monitoring_plan.md`, notebook 03 | ✅ código e plano (falta rodar na Databricks) |
 | 10 | Reprodutibilidade | este README, `Makefile`, CI, `.gitignore` | ☐ |
 
 ## Entregáveis
@@ -263,32 +328,25 @@ A disponibilidade de recursos varia na Free Edition. O que foi verificado no wor
 |---|---|---|
 | Unity Catalog | Sim | Catálogo `workspace`, schema `default` (configurável) |
 | Registro de modelos | Sim, no UC (`databricks-uc`) | `workspace.default.<modelo>` com alias `champion` |
-| Model Serving | Sim (Small, scale to zero) | Endpoint REST com a versão aprovada |
+| Model Serving | Sim (Small, scale to zero) | Endpoint `passos_magicos_endpoint` com a versão `champion` |
 | Jobs agendados | A VERIFICAR | |
 
 ### Deploy e consumo
 
-O deploy principal é um endpoint de **Model Serving** servindo a versão do modelo registrada
-no Unity Catalog. A inferência é feita em:
+O deploy principal é o endpoint de **Model Serving** (detalhes em
+[Registro, deploy e consumo](#registro-deploy-e-consumo)). URL de inferência:
 
 ```
-https://<DATABRICKS_HOST>/serving-endpoints/<endpoint>/invocations
+https://<DATABRICKS_HOST>/serving-endpoints/passos_magicos_endpoint/invocations
 ```
 
-com corpo `{"dataframe_records": [{...}]}`. Dentro do workspace:
-
-```python
-from mlflow.deployments import get_deploy_client
-client = get_deploy_client("databricks")
-client.predict(endpoint="<endpoint>", inputs={"dataframe_records": [{...}]})
-```
-
-De fora do workspace, use `python -m src.client` com `DATABRICKS_HOST` e `DATABRICKS_TOKEN`
-definidos como variáveis de ambiente. O nome do endpoint fica em `configs/config.yaml`
-(`serving.endpoint_name`) ou em `SERVING_ENDPOINT_NAME`.
+O nome do endpoint fica em `configs/config.yaml` (`serving.endpoint_name`) ou em
+`SERVING_ENDPOINT_NAME`. Se o workspace recusar mais um endpoint, apague endpoints de teste em
+**Serving**.
 
 **Plano B:** se o endpoint ficar indisponível, o notebook 03 traz a inferência em lote com o
-modelo carregado do registro. Nesse caso a entrega registra que não houve deploy em endpoint.
+modelo carregado do registro (`models:/workspace.default.modelo_passos_magicos@champion`). Nesse
+caso a entrega registra que não houve deploy em endpoint.
 
 ## Segurança e privacidade
 

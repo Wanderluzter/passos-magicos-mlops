@@ -19,7 +19,7 @@ def test_valid_batch(schema, valid_record):
 
 
 def test_missing_field(schema, valid_record):
-    record = {k: v for k, v in valid_record.items() if k != "IDA"}
+    record = {k: v for k, v in valid_record.items() if k != "inde"}
     with pytest.raises(InputValidationError, match="campos ausentes"):
         validate_input(record, schema)
 
@@ -29,22 +29,22 @@ def test_unexpected_field(schema, valid_record):
         validate_input({**valid_record, "nome_aluno": "x"}, schema)
 
 
-@pytest.mark.parametrize("bad_value", ["7", True, [1]])
+@pytest.mark.parametrize("bad_value", ["7", True, np.bool_(True), [1]])
 def test_wrong_type(schema, valid_record, bad_value):
     with pytest.raises(InputValidationError, match="deve ser float"):
-        validate_input({**valid_record, "IEG": bad_value}, schema)
+        validate_input({**valid_record, "inde": bad_value}, schema)
 
 
 @pytest.mark.parametrize("value", [None, math.nan])
 def test_null_not_allowed(schema, valid_record, value):
     with pytest.raises(InputValidationError, match="não pode ser nulo"):
-        validate_input({**valid_record, "IAA": value}, schema)
+        validate_input({**valid_record, "inde": value}, schema)
 
 
 @pytest.mark.parametrize("value", [-0.1, 10.5])
 def test_out_of_range(schema, valid_record, value):
     with pytest.raises(InputValidationError, match="(abaixo do mínimo|acima do máximo)"):
-        validate_input({**valid_record, "IPS": value}, schema)
+        validate_input({**valid_record, "inde": value}, schema)
 
 
 def test_non_integer_phase(schema, valid_record):
@@ -58,7 +58,7 @@ def test_empty_input(schema):
 
 
 def test_all_errors_reported_with_index(schema, valid_record):
-    bad = {**valid_record, "IAN": 11, "IDA": None}
+    bad = {**valid_record, "inde": 11, "fase": None}
     with pytest.raises(InputValidationError) as exc:
         validate_input([valid_record, bad], schema)
     assert len(exc.value.errors) == 2
@@ -84,4 +84,20 @@ def test_predict_rejects_invalid_input_before_model(schema, valid_record):
             raise AssertionError("o modelo não deveria ser chamado")
 
     with pytest.raises(InputValidationError):
-        predict(ExplodingModel(), {**valid_record, "IPP": 99}, schema)
+        predict(ExplodingModel(), {**valid_record, "inde": 99}, schema)
+
+
+def test_numpy_types_are_accepted(schema):
+    df = validate_input({"inde": np.float64(7.3), "fase": np.int64(2)}, schema)
+    assert df.loc[0, "fase"] == 2
+
+
+@pytest.mark.parametrize("value", [math.inf, -math.inf])
+def test_infinite_rejected(schema, valid_record, value):
+    with pytest.raises(InputValidationError, match="finito"):
+        validate_input({**valid_record, "inde": value}, schema)
+
+
+def test_schema_matches_served_model(schema):
+    assert list(schema) == ["inde", "fase"]
+    assert all(not spec["nullable"] for spec in schema.values())

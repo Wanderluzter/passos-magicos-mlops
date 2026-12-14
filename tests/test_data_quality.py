@@ -36,4 +36,5 @@ def test_clean_data_passes():
 
 def test_ranges_from_schema(schema):
     ranges = ranges_from_schema(schema)
-    assert ranges["IDA"] == (0, 10)
+    assert ranges["inde"] == (0, 10)
+    assert ranges["fase"] == (0, 10)
