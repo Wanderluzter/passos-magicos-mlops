@@ -11,14 +11,16 @@ O ciclo completo coberto pelo projeto:
 > **Uso responsável:** as previsões são sinais de apoio à investigação pedagógica. Não são
 > rótulos definitivos sobre um estudante e não substituem a avaliação humana.
 
-> **Status:** alvo definido e etapa de dados pronta (notebook 01). Treino, métricas,
-> resultados e versão do modelo ainda estão **a definir**.
+> **Status:** alvo definido, etapa de dados pronta (notebook 01) e treino e avaliação prontos
+> (notebook 02). Na execução com a base completa, o candidato foi **reprovado** no quality
+> gate (ver [Treino e avaliação](#treino-e-avaliação)). Registro e deploy: notebook 03.
 
 ---
 
 ## Sumário
 - [Problema](#problema)
 - [Dados](#dados)
+- [Treino e avaliação](#treino-e-avaliação)
 - [Estrutura do repositório](#estrutura-do-repositório)
 - [Como reproduzir](#como-reproduzir)
 - [Requisitos obrigatórios](#requisitos-obrigatórios)
@@ -36,7 +38,7 @@ O ciclo completo coberto pelo projeto:
 | Unidade de análise | Par aluno-ano (t → t+1) |
 | Momento da previsão | Fechamento do PEDE do ano t: só entram dados do ano t ou anteriores |
 | Validação | Temporal: treino 2022→23, validação 2023→24, teste 2024→25; GroupKFold por aluno no treino |
-| Métrica principal | PR-AUC (a definir no quality gate antes do treino) |
+| Métrica principal | PR-AUC (complementares: ROC-AUC, recall e precisão no threshold, taxa de alerta, Brier) |
 | Baselines obrigatórios | INDE de t e distância do INDE ao corte inferior da Pedra atual |
 | Limitações | Ver [`docs/model_card.md`](docs/model_card.md) |
 
@@ -90,6 +92,49 @@ Para rodar localmente (só agregados são impressos):
 python -m src.pipeline "data/raw/BASE DE DADOS PEDE - DATATHON.xlsx"
 ```
 
+## Treino e avaliação
+
+Notebook 02, `src/train.py` e `src/evaluate.py`. Protocolo e quality gate ficam em
+`configs/config.yaml` e foram fixados no commit `f5f321d`, antes do treino.
+
+- **Hiperparâmetros:** GroupKFold por aluno (5 dobras) dentro do treino 2022→23.
+- **Validação 2023→24:** os dois baselines e os dois candidatos (regressão logística e
+  gradient boosting raso) treinados em 2022→23. O campeão é o candidato de maior PR-AUC.
+- **Teste 2024→25:** só o campeão e os baselines, retreinados em 2022→24, avaliados uma vez.
+- **Threshold:** maior valor com recall ≥ 0,70 na validação, fixo no teste (perder um aluno que
+  vai cair custa mais que um acompanhamento a mais).
+- **Quality gate:** PR-AUC ≥ melhor baseline + 0,01, ROC-AUC ≥ melhor baseline, recall ≥ 0,60
+  e Brier skill ≥ 0, na validação **e** no teste.
+
+Resultado com a base completa (14/12/2026):
+
+| Etapa | Modelo | ROC-AUC | PR-AUC | Recall | Precisão | Sinalizados |
+|---|---|---|---|---|---|---|
+| Validação | baseline INDE | 0,510 | 0,279 | 0,70 | 0,28 | 69% |
+| Validação | baseline distância ao corte | **0,661** | **0,405** | 0,70 | 0,36 | 54% |
+| Validação | regressão logística | 0,628 | 0,334 | 0,70 | 0,36 | 54% |
+| Validação | gradient boosting (campeão) | 0,604 | 0,366 | 0,70 | 0,33 | 60% |
+| Teste | baseline INDE | 0,418 | 0,285 | 0,81 | 0,34 | 82% |
+| Teste | baseline distância ao corte | 0,652 | 0,485 | 0,64 | 0,44 | 50% |
+| Teste | gradient boosting (campeão) | **0,673** | **0,527** | 0,73 | 0,44 | 57% |
+
+**Quality gate: reprovado.** O campeão passa no teste, mas perde da distância ao corte na
+validação, quando treina só com 522 pares de 2022→23. Detalhes, análise de erros e calibração
+em [`docs/model_card.md`](docs/model_card.md).
+
+No MLflow (experimento `/Shared/passos-magicos-mlops`): run pai `02_treino_e_avaliacao`,
+runs filhos `validacao_<modelo>` e `teste_<modelo>`. O run do campeão tem a tag
+`papel=campeao`, a tag `quality_gate` e o modelo com assinatura e exemplo de entrada
+agregado. Para achá-lo: `src.train.find_champion_run(experimento)` (por padrão só devolve
+campeão aprovado).
+
+Para rodar localmente (MLflow num diretório temporário fora do repositório; só agregados na
+tela):
+
+```bash
+python -m src.train "data/raw/BASE DE DADOS PEDE - DATATHON.xlsx"
+```
+
 ## Estrutura do repositório
 
 ```
@@ -113,8 +158,8 @@ passos-magicos-mlops/
 │   ├── data.py               # ingestão e verificações de qualidade
 │   ├── features.py           # pares t → t+1, alvo, features, guarda contra vazamento
 │   ├── pipeline.py           # etapa de dados ponta a ponta (bronze, silver, gold, qualidade)
-│   ├── train.py              # baseline, candidatos, log no MLflow
-│   ├── evaluate.py           # métricas e quality gate
+│   ├── train.py              # baselines, candidatos, protocolo de validação, log no MLflow
+│   ├── evaluate.py           # métricas, threshold, calibração, erros e quality gate
 │   ├── predict.py            # validação de entrada e inferência
 │   ├── client.py             # cliente do endpoint de Model Serving (mlflow ou REST)
 │   └── monitoring.py         # PSI / drift e log de previsões
@@ -124,6 +169,7 @@ passos-magicos-mlops/
 │   ├── test_pede_data.py     # leitura e padronização da base (dados sintéticos)
 │   ├── test_features_pairs.py  # pares, alvo e vazamento (dados sintéticos)
 │   ├── test_quality_gate.py
+│   ├── test_train.py         # treino, gate e MLflow (dados sintéticos)
 │   └── test_client.py
 ├── docs/
 │   ├── architecture.md
@@ -159,7 +205,8 @@ e coloque em `data/raw/` (a pasta é ignorada pelo Git).
    volume** e envie `BASE DE DADOS PEDE - DATATHON.xlsx` com esse nome.
 4. Rode os notebooks em ordem:
    1. `01_data_quality_and_features`: ingestão em Delta, qualidade e features.
-   2. `02_train_and_evaluate`: baseline, candidatos, MLflow e quality gate.
+   2. `02_train_and_evaluate`: baselines, candidatos, MLflow e quality gate (lê
+      `pede_features`; rode depois do 01).
    3. `03_register_and_inference`: registro no Unity Catalog, deploy e inferência.
 5. Para consumir um endpoint de fora do workspace, copie `.env.example` para `.env`,
    preencha localmente e rode `python -m src.client`.
@@ -170,10 +217,10 @@ e coloque em `data/raw/` (a pasta é ignorada pelo Git).
 |---|---|---|---|
 | 1 | Definição do problema e do alvo | `docs/model_card.md`, notebook 01 | ✅ |
 | 2 | Qualidade e preparação dos dados | `src/data.py`, `src/features.py`, notebook 01 | ✅ (falta rodar na Databricks) |
-| 3 | Baseline e comparação de modelos | `src/train.py`, `src/evaluate.py`, notebook 02 | ☐ |
-| 4 | Experimentos com MLflow | `src/train.py`, notebook 02 | ☐ |
+| 3 | Baseline e comparação de modelos | `src/train.py`, `src/evaluate.py`, notebook 02 | ✅ (falta rodar na Databricks) |
+| 4 | Experimentos com MLflow | `src/train.py`, notebook 02 | ✅ (falta rodar na Databricks) |
 | 5 | Registro e versionamento | notebook 03 | ☐ |
-| 6 | Quality gate | `configs/config.yaml`, `src/evaluate.py`, notebook 02 | ☐ |
+| 6 | Quality gate | `configs/config.yaml`, `src/evaluate.py`, notebook 02 | ✅ critérios e resultado (reprovado) |
 | 7 | Deploy e inferência (com entrada inválida) | `src/predict.py`, notebook 03, testes | ☐ |
 | 8 | Consumo demonstrável | `src/client.py`, notebook 03 | ☐ |
 | 9 | Monitoramento e governança | `src/monitoring.py`, `docs/monitoring_plan.md` | ☐ |

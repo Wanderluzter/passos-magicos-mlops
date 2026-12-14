@@ -4,10 +4,14 @@
 > foi decidido fica marcado como **A DEFINIR**.
 
 ## Identificação
-- **Nome no registro:** A DEFINIR (ex.: `workspace.passos_magicos.modelo_passos_magicos`)
-- **Versão aprovada:** A DEFINIR
-- **Run do MLflow de origem:** A DEFINIR
-- **Commit do código:** A DEFINIR
+- **Nome no registro:** `workspace.default.modelo_passos_magicos` (config); nenhuma versão
+  registrada ainda.
+- **Versão aprovada:** nenhuma. Na execução de 14/12/2026 o candidato foi **reprovado** no
+  quality gate (ver "Avaliação").
+- **Run do MLflow de origem:** run `teste_<campeão>` com a tag `papel=campeao` no experimento
+  `/Shared/passos-magicos-mlops` (`src.train.find_champion_run` devolve o mais recente).
+- **Commit do código:** tag `git_commit` de cada run; o gate foi fixado no commit `f5f321d`,
+  antes do treino.
 
 ## Problema (Requisito 1)
 - **Objetivo:** apontar, logo após o fechamento do PEDE, quais alunos têm mais chance de cair
@@ -36,14 +40,54 @@
 - **Qualidade:** relatório completo na tabela `pede_qualidade` (notebook 01).
 
 ## Avaliação (Requisitos 3 e 6)
-- **Estratégia de validação:** temporal (treino 2022→23, validação 2023→24, teste 2024→25),
-  com GroupKFold por aluno (`ra`) dentro do treino
-- **Métrica principal e justificativa:** A DEFINIR
-- **Métricas complementares:** A DEFINIR
-- **Baseline:** INDE de t e distância do INDE ao corte inferior da Pedra atual
-- **Resultado do candidato:** A DEFINIR
-- **Quality gate:** critérios em `configs/config.yaml`; resultado A DEFINIR
-- **Threshold e impacto de falsos positivos e negativos:** A DEFINIR
+- **Estratégia de validação:** temporal. Hiperparâmetros escolhidos por GroupKFold por aluno
+  (`ra`, 5 dobras) dentro do treino 2022→23; comparação e escolha na validação 2023→24;
+  confirmação única no teste 2024→25 com o campeão retreinado em 2022→24.
+- **Métrica principal:** PR-AUC. A classe positiva é minoria (27% a 34%) e o uso é ordenar
+  alunos por risco para priorizar acompanhamento; a PR-AUC mede justamente a qualidade da
+  lista no topo, onde a ROC-AUC é otimista com classes desbalanceadas.
+- **Métricas complementares:** ROC-AUC (ordenação geral), recall e precisão no threshold (o
+  que a equipe vê), taxa de alerta (carga de trabalho), Brier e Brier skill (qualidade da
+  probabilidade), calibração por faixa.
+- **Baselines:** regressão logística de uma variável com o INDE de t e com a distância do INDE
+  ao corte inferior da Pedra atual.
+- **Candidatos:** regressão logística com todas as features (C escolhido no CV) e gradient
+  boosting raso (HistGradientBoosting, profundidade 2 ou 3). Campeão = maior PR-AUC na
+  validação: **gradient boosting** (profundidade 3, 300 iterações, taxa 0,05).
+- **Threshold:** maior valor com recall ≥ 0,70 na validação (0,157 no campeão), fixo no
+  teste. Falso negativo = aluno que vai cair fica sem acompanhamento (erro mais caro); falso
+  positivo = atenção extra sem necessidade (custo de tempo da equipe e risco de rótulo).
+
+Resultados com a base completa (execução local de 14/12/2026, mesmo código do notebook 02):
+
+| Etapa | Modelo | ROC-AUC | PR-AUC | Recall | Precisão | Alunos sinalizados | Brier skill |
+|---|---|---|---|---|---|---|---|
+| Validação 2023→24 | baseline INDE | 0,510 | 0,279 | 0,70 | 0,28 | 69% | -0,015 |
+| Validação 2023→24 | baseline distância ao corte | **0,661** | **0,405** | 0,70 | 0,36 | 54% | 0,062 |
+| Validação 2023→24 | regressão logística | 0,628 | 0,334 | 0,70 | 0,36 | 54% | 0,027 |
+| Validação 2023→24 | gradient boosting (campeão) | 0,604 | 0,366 | 0,70 | 0,33 | 60% | -0,062 |
+| Teste 2024→25 | baseline INDE | 0,418 | 0,285 | 0,81 | 0,34 | 82% | -0,015 |
+| Teste 2024→25 | baseline distância ao corte | 0,652 | 0,485 | 0,64 | 0,44 | 50% | 0,055 |
+| Teste 2024→25 | gradient boosting (campeão) | **0,673** | **0,527** | 0,73 | 0,44 | 57% | 0,047 |
+
+- **Quality gate (critérios em `configs/config.yaml`, fixados antes do treino):** PR-AUC ≥
+  melhor baseline + 0,01, ROC-AUC ≥ melhor baseline, recall ≥ 0,60 e Brier skill ≥ 0, na
+  validação **e** no teste.
+- **Resultado: REPROVADO.** No teste o campeão passa em tudo (PR-AUC +0,042 sobre a distância
+  ao corte). Na validação perde da distância ao corte em PR-AUC (0,366 contra 0,405) e ROC-AUC
+  (0,604 contra 0,661) e tem Brier skill negativo. Pela regra definida antes, o candidato não
+  pode ser promovido.
+- **Leitura:** com só 522 pares de treino (2022→23, sem IPP e sem histórico do ano anterior),
+  nenhum candidato supera a regra simples da distância ao corte. Com 2022→24 no treino, o
+  gradient boosting passa a ganhar dela no teste. O ganho existe, mas não foi demonstrado nas
+  duas janelas, que era a exigência.
+- **Análise de erros (teste, campeão):** o modelo erra mais longe do corte (distância de 0,5 a
+  1,0: recall 0,55) e acerta mais perto dele (abaixo de 0,25: recall 0,87). Na validação, a
+  fase 3 a 5 recebe muitos alertas (73%) para uma taxa real de 15%. Recall parecido entre
+  meninas (0,71) e meninos (0,76). Escola privada tem taxa de queda bem menor (13% contra 37%).
+- **Calibração:** no teste o modelo subestima o risco nas faixas baixas (a taxa de queda subiu
+  de 27,5% para 34,4%); na validação superestima nas faixas altas.
+- **Importância (permutação na validação):** distância ao corte, IAA, idade, IPV e INDE.
 
 ## Assinatura (entrada e saída)
 - **Entrada:** ver `input_schema` em `configs/config.yaml` (a confirmar com o dicionário).
@@ -53,7 +97,12 @@
 - Não usar a previsão isoladamente para decidir sobre um estudante.
 - Comunicar a incerteza (score, não rótulo) junto com o aviso de uso.
 - Correlação não implica causalidade.
-- Vieses possíveis: A DEFINIR após a análise de segmentos.
+- Vieses possíveis: o recall por gênero é parecido (0,71 e 0,76 no teste), mas escola pública
+  e fases iniciais concentram as quedas; grupos com menos de 20 alunos não sustentam conclusão.
 
 ## Limitações
-- A DEFINIR
+- Treino da primeira janela pequeno (522 pares) e sem IPP e histórico do ano anterior (2022).
+- Taxa de queda maior em 2024→25 (34,4%) e fases reestruturadas em 2025: drift de rótulo e de
+  features; a calibração piora no teste.
+- Sobrevivência: só entram alunos avaliados em dois anos seguidos.
+- Regressão à média perto do corte: a distância ao corte explica boa parte do sinal.

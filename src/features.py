@@ -46,7 +46,12 @@ def build_preprocessor(numeric: list[str], categorical: list[str]) -> ColumnTran
     vazar estatísticas da validação ou do teste.
     """
     numeric_pipe = Pipeline(
-        [("imputer", SimpleImputer(strategy="median")), ("scaler", StandardScaler())]
+        [
+            # keep_empty_features: coluna toda nula no treino (ipp em 2022) vira 0 e fica com
+            # peso zero, em vez de sumir e mudar o número de colunas.
+            ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
+            ("scaler", StandardScaler()),
+        ]
     )
     categorical_pipe = Pipeline(
         [
