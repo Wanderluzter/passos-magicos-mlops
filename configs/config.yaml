@@ -117,15 +117,52 @@ input_schema:
   fase: {type: int, min: 0, max: 9, nullable: false}
 
 validation:
-  strategy: temporal            # temporal | group_kfold por aluno (A DEFINIR)
-  test_size: 0.2
+  # Temporal: treino 2022->23, validação 2023->24, teste 2024->25 (data.pairs).
+  # Dentro do treino, GroupKFold por aluno (ra) só para escolher hiperparâmetros.
+  strategy: temporal
+  cv_folds: 5
 
-# Quality gate (Requisito 6): definir ANTES de treinar e não alterar depois de ver os resultados.
+training:
+  # Requisito 3. Baselines: uma regressão logística com uma única variável (direção e escala
+  # aprendidas no treino), para ter probabilidade, Brier e o mesmo fluxo de log dos candidatos.
+  baselines:
+    baseline_inde: inde                        # INDE do ano t
+    baseline_dist_corte: dist_corte_inferior   # distância do INDE ao corte inferior da Pedra
+  candidates:
+    regressao_logistica:
+      param_grid: {C: [0.01, 0.1, 1.0]}
+    gradient_boosting:                         # árvores rasas (HistGradientBoosting)
+      param_grid:
+        max_depth: [2, 3]
+        learning_rate: [0.05]
+        max_iter: [100, 300]
+        min_samples_leaf: [20]
+  # Escolha do campeão entre os candidatos: maior PR-AUC na validação 2023->24.
+  # Só o campeão é avaliado no teste (os outros candidatos nunca veem o teste).
+  selection_metric: pr_auc
+  # Modelo final: retreinado em treino + validação (2022->24) com os hiperparâmetros
+  # escolhidos no treino, e avaliado uma única vez no teste 2024->25.
+  refit_on_train_and_validation: true
+  threshold:
+    # Falso negativo (aluno que cai sem acompanhamento) custa mais que falso positivo
+    # (acompanhamento preventivo a mais). Threshold = o maior valor que ainda dá recall
+    # >= target_recall na validação; fica fixo para o teste.
+    strategy: recall_alvo
+    target_recall: 0.70
+
+# Quality gate (Requisito 6). Definido em 14/12/2026, antes do treino oficial e antes de
+# avaliar qualquer modelo no teste 2024->25. Não alterar depois de ver os resultados.
+# Segue a regra da proposta de alvo: bater os dois baselines na validação E no teste.
 quality_gate:
-  primary_metric: null          # ex.: pr_auc ou recall (A DEFINIR)
-  min_primary_metric: null      # valor mínimo absoluto (A DEFINIR)
-  min_improvement_over_baseline: null  # ganho mínimo sobre o baseline (A DEFINIR)
-  secondary_constraints: {}     # ex.: {precision: 0.5} (A DEFINIR)
+  primary_metric: pr_auc        # classe positiva de 27% a 34%; o uso é ordenar alunos por risco
+  compare_to: [baseline_inde, baseline_dist_corte]
+  stages: [validacao, teste]    # o campeão precisa passar nas duas etapas
+  min_primary_metric: 0.0       # sem mínimo absoluto: a referência é o melhor baseline
+  min_improvement_over_baseline: 0.01   # PR-AUC >= melhor baseline + 0,01, em cada etapa
+  no_worse_than_baseline: [roc_auc]     # ROC-AUC >= melhor baseline, em cada etapa
+  secondary_constraints:
+    recall: 0.60                # no threshold escolhido (alvo 0,70 na validação)
+    brier_skill: 0.0            # calibração: Brier melhor que prever sempre a taxa do treino
 
 monitoring:
   psi_alert_threshold: 0.2
