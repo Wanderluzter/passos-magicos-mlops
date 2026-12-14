@@ -1,5 +1,5 @@
 # Configuração central do pipeline.
-# Itens marcados com "A DEFINIR" dependem da análise dos dados e da decisão da equipe.
+# Itens marcados com "A DEFINIR" dependem do treino e da decisão da equipe.
 
 project:
   name: passos-magicos-mlops
@@ -13,7 +13,10 @@ databricks:
   tables:
     bronze: pede_bronze          # dados brutos, como ingeridos
     silver: pede_silver          # dados limpos e validados
-    features: pede_features      # tabela de features para treino
+    features: pede_features      # gold: pares aluno-ano com features e alvo
+    ra_links: pede_ligacao_ra    # ligação dos RA renumerados em 2025
+    bronze_columns: pede_bronze_colunas  # nome original x nome na bronze
+    quality: pede_qualidade      # relatório das checagens de qualidade
     predictions: pede_predictions  # log de previsões (monitoramento)
   volume_path: /Volumes/workspace/default/raw  # onde o arquivo original é carregado
 
@@ -33,25 +36,77 @@ serving:
   scale_to_zero_enabled: true
 
 problem:
-  # A DEFINIR (Requisito 1): alvo, unidade de análise e momento da previsão
-  task_type: classification     # classification | regression  (A DEFINIR)
-  target: null                  # ex.: coluna derivada do IPV ou de acompanhamento (A DEFINIR)
-  unit_of_analysis: null        # ex.: aluno-ano (A DEFINIR)
-  prediction_moment: null       # ex.: início do ano letivo (A DEFINIR)
-  id_columns: []                # identificadores: nunca usar como feature
-  time_column: ano              # A CONFIRMAR com o dicionário de dados
+  # Requisito 1 (decidido em 14/12/2026). Detalhes em docs/model_card.md.
+  task_type: classification
+  target: queda_pedra           # 1 se a Pedra em t+1 for inferior à Pedra em t
+  unit_of_analysis: aluno-ano (par t -> t+1)
+  prediction_moment: fechamento do PEDE do ano t (planejamento do ano letivo t+1)
+  id_columns: [ra]              # RA harmonizado: só como grupo na validação, nunca feature
+  group_column: ra
+  time_column: ano
+
+data:
+  # Arquivo original no Volume do Unity Catalog (databricks.volume_path + raw_file).
+  # Origem: repositório público FIAP/Pos_Tech_DTAT, pasta "Fase 5/Datathon".
+  raw_file: "BASE DE DADOS PEDE - DATATHON.xlsx"
+  pedra_cuts: [6.0, 7.0, 8.0]   # cortes de INDE observados nos dados (Quartzo/Ágata/Ametista/Topázio)
+  casa_magica_fase: 11          # Casa Mágica (2025) usa outra fórmula de INDE: fora da população
+  renumbered_ra_years: [2025]   # 2025 renumerou o RA: ligação por INDE 24 + gênero
+  indicator_range: [0, 10]      # IAA, IEG, IPS, IPP, IDA, IPV, IAN e notas
+  range_tolerance: 0.05         # ex.: IPV 10,01 vira 10,0; além disso o valor vira nulo
+  pairs:                        # validação temporal
+    - {t: 2022, split: treino}
+    - {t: 2023, split: validacao}
+    - {t: 2024, split: teste}
+  ranges:                       # faixas plausíveis checadas na silver e na gold
+    inde: [0, 10]
+    iaa: [0, 10]
+    ieg: [0, 10]
+    ips: [0, 10]
+    ipp: [0, 10]
+    ida: [0, 10]
+    ipv: [0, 10]
+    ian: [0, 10]
+    mat: [0, 10]
+    por: [0, 10]
+    ing: [0, 10]
+    defasagem: [-10, 5]
+    fase: [0, 11]
+    idade: [4, 30]
+    anos_pm: [0, 15]
+    dist_corte_inferior: [0, 4]
 
 features:
-  # Rascunho com os indicadores citados no enunciado. Confirmar nomes, tipos e
-  # disponibilidade no momento da previsão antes de usar.
-  numeric: [IAN, IDA, IEG, IAA, IPS, IPP]
-  categorical: [fase]
-  # Colunas proibidas como feature por risco de vazamento (ex.: o próprio alvo,
-  # indicadores compostos que o contêm ou dados posteriores ao momento da previsão).
-  forbidden: [INDE, IPV]        # A REVISAR após definir o alvo
+  # Só informação disponível no fechamento do PEDE do ano t (ano t ou anteriores).
+  numeric:
+    - inde
+    - pedra_ord
+    - dist_corte_inferior       # também é o baseline do quality gate
+    - inde_anterior             # histórico da própria aba (ano t-1)
+    - delta_inde
+    - pedra_anterior
+    - ian
+    - ida
+    - ieg
+    - iaa
+    - ips
+    - ipv
+    - ipp                       # não existe em 2022 (todo nulo no treino 2022->23)
+    - mat
+    - por
+    - defasagem
+    - fase
+    - idade
+    - anos_pm
+  categorical: [instituicao_tipo]
+  # Só para análise de viés (avaliar se entra no modelo).
+  fairness: [genero]
+  # Proibidas como feature: alvo, dados do ano t+1 e identificadores.
+  forbidden: [queda_pedra, inde_t1, pedra_ord_t1, fase_t1, ra, ra_harmonizado, ra_novo,
+              ra_anterior, par, split]
 
 # Esquema de entrada aceito pelo modelo implantado (usado em src/predict.py).
-# Faixas são suposições a confirmar com o dicionário de dados.
+# A ALINHAR com features.numeric/categorical no notebook 02, quando o modelo for escolhido.
 input_schema:
   IAN: {type: float, min: 0, max: 10, nullable: false}
   IDA: {type: float, min: 0, max: 10, nullable: false}

@@ -1,14 +1,31 @@
-"""Engenharia de features reproduzível (sem vazamento de informação)."""
+"""Pares aluno-ano, alvo e tabela de features (Requisitos 1 e 2), sem vazamento.
+
+Alvo: **queda de Pedra no ciclo PEDE seguinte**. Para cada aluno avaliado nos anos t e
+t+1, ``queda_pedra = 1`` se a Pedra em t+1 for inferior à Pedra em t (Quartzo < Ágata <
+Ametista < Topázio, cortes de INDE 6, 7 e 8). Quem já está em Quartzo em t fica fora da
+população (não tem como cair), assim como a Casa Mágica (fase 11), cujo INDE usa outra
+fórmula.
+
+Momento da previsão: logo após o fechamento do PEDE do ano t. Por isso todas as features
+vêm do ano t ou de anos anteriores; nada do ano t+1 entra como feature.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
+import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+TARGET = "queda_pedra"
+KEY_COLUMNS = ["ra", "ano"]
+# colunas do ano t+1 que ficam na tabela só para auditoria e análise de erros
+AUDIT_COLUMNS = ["inde_t1", "pedra_ord_t1"]
 
 
 class LeakageError(ValueError):
@@ -42,20 +59,126 @@ def build_preprocessor(numeric: list[str], categorical: list[str]) -> ColumnTran
     )
 
 
-def build_target(df: pd.DataFrame) -> pd.Series:
-    """Constrói a variável-alvo.
+# ---------------------------------------------------------------------------
+# Features derivadas (só do ano t ou antes)
+# ---------------------------------------------------------------------------
 
-    TODO (Requisito 1): implementar após definir o alvo com base no dicionário de dados
-    (ex.: virada no IPV no ano seguinte ou necessidade de acompanhamento). Não inventar
-    rótulos: o alvo precisa ser observável na base.
+
+def lower_cut_distance(inde: pd.Series, cuts: list[float]) -> pd.Series:
+    """Distância do INDE ao corte inferior da Pedra atual (NaN para Quartzo ou sem INDE).
+
+    Ex.: com cortes 6/7/8, INDE 7,3 (Ametista) -> 0,3. Também é o baseline do quality gate:
+    quanto menor a distância, maior o risco de cair de faixa.
     """
-    raise NotImplementedError("Alvo ainda não definido. Veja docs/model_card.md.")
+    cuts_arr = np.asarray(sorted(cuts), dtype=float)
+    values = inde.to_numpy(dtype=float)
+    idx = np.searchsorted(cuts_arr, values, side="right") - 1
+    lower = np.where(idx >= 0, cuts_arr[np.clip(idx, 0, None)], np.nan)
+    out = values - lower
+    out[np.isnan(values)] = np.nan
+    return pd.Series(out, index=inde.index, dtype=float)
 
 
-def build_feature_table(df: pd.DataFrame) -> pd.DataFrame:
-    """Gera a tabela de features (unidade de análise x features + alvo).
+def add_derived_features(df: pd.DataFrame, cuts: list[float]) -> pd.DataFrame:
+    """Acrescenta as features derivadas do ano t."""
+    out = df.copy()
+    out["dist_corte_inferior"] = lower_cut_distance(out["inde"], cuts)
+    out["delta_inde"] = out["inde"] - out["inde_anterior"]
+    out["defasagem_negativa"] = (out["defasagem"] < 0).astype(float).where(out["defasagem"].notna())
+    return out
 
-    TODO: reorganizar a base em formato aluno-ano, garantir que cada feature esteja
-    disponível no momento da previsão e remover identificadores diretos.
+
+# ---------------------------------------------------------------------------
+# Pares t -> t+1 e alvo
+# ---------------------------------------------------------------------------
+
+
+def build_target(pairs: pd.DataFrame) -> pd.Series:
+    """Alvo: 1 se a Pedra de t+1 for inferior à Pedra de t, 0 caso contrário."""
+    return (pairs["pedra_ord_t1"] < pairs["pedra_ord"]).astype(int).rename(TARGET)
+
+
+def build_pairs(silver: pd.DataFrame, year_t: int, data_cfg: dict[str, Any]) -> pd.DataFrame:
+    """Pares (aluno, t) com features de t, o resultado de t+1 e o alvo, já na população.
+
+    População: INDE preenchido em t e t+1, fora de Quartzo em t e fora da Casa Mágica
+    (fase >= ``casa_magica_fase``) em t e em t+1.
     """
-    raise NotImplementedError
+    cuts = [float(c) for c in data_cfg["pedra_cuts"]]
+    casa = float(data_cfg.get("casa_magica_fase", 11))
+    t = silver[silver["ano"] == year_t].copy()
+    t1 = silver[silver["ano"] == year_t + 1][["ra_harmonizado", "inde", "pedra_ord", "fase"]]
+    t1 = t1.rename(columns={"inde": "inde_t1", "pedra_ord": "pedra_ord_t1", "fase": "fase_t1"})
+    pairs = t.merge(t1, on="ra_harmonizado", how="inner", validate="one_to_one")
+
+    pop = (
+        pairs["inde"].notna()
+        & pairs["inde_t1"].notna()
+        & (pairs["pedra_ord"] > 0)
+        & ~(pairs["fase"] >= casa)
+        & ~(pairs["fase_t1"] >= casa)
+    )
+    pairs = pairs[pop].copy()
+    pairs = add_derived_features(pairs, cuts)
+    pairs[TARGET] = build_target(pairs)
+    pairs["par"] = f"{year_t}->{year_t + 1}"
+    return pairs.reset_index(drop=True)
+
+
+def pair_population_counts(silver: pd.DataFrame, year_t: int, data_cfg: dict) -> dict[str, int]:
+    """Quantos alunos ficam em cada filtro da população (para documentar o funil)."""
+    casa = float(data_cfg.get("casa_magica_fase", 11))
+    t = silver[silver["ano"] == year_t]
+    t1 = silver[silver["ano"] == year_t + 1][["ra_harmonizado", "inde", "fase"]]
+    j = t.merge(t1, on="ra_harmonizado", suffixes=("", "_t1"))
+    com_inde = j[j["inde"].notna() & j["inde_t1"].notna()]
+    sem_casa = com_inde[~(com_inde["fase"] >= casa) & ~(com_inde["fase_t1"] >= casa)]
+    return {
+        "alunos_em_t": int(len(t)),
+        "presentes_em_t_e_t1": int(len(j)),
+        "com_inde_nos_dois_anos": int(len(com_inde)),
+        "sem_casa_magica": int(len(sem_casa)),
+        "populacao_sem_quartzo": int((sem_casa["pedra_ord"] > 0).sum()),
+    }
+
+
+def feature_columns(cfg: dict[str, Any]) -> list[str]:
+    """Features do modelo, na ordem do config (numéricas e depois categóricas)."""
+    return list(cfg["features"]["numeric"]) + list(cfg["features"]["categorical"])
+
+
+def build_feature_table(silver: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
+    """Tabela gold: um par aluno-ano por linha, com split, features, auditoria e alvo.
+
+    ``ra`` é o RA harmonizado (mesmo aluno em todos os anos), usado só como grupo na
+    validação cruzada; ``ano`` é o ano t da previsão.
+    """
+    data_cfg = cfg["data"]
+    features = feature_columns(cfg)
+    fairness = list(cfg["features"].get("fairness", []))
+    assert_no_leakage(features, cfg["features"]["forbidden"])
+
+    parts = []
+    for spec in data_cfg["pairs"]:
+        pairs = build_pairs(silver, int(spec["t"]), data_cfg)
+        pairs["split"] = spec["split"]
+        parts.append(pairs)
+    pairs = pd.concat(parts, ignore_index=True)
+    pairs["ra"] = pairs["ra_harmonizado"]
+
+    cols = KEY_COLUMNS + ["par", "split"] + features
+    cols += [c for c in fairness if c not in cols] + AUDIT_COLUMNS + [TARGET]
+    missing = [c for c in cols if c not in pairs.columns]
+    if missing:
+        raise KeyError(f"Colunas do config ausentes nos pares: {missing}")
+    gold = pairs[cols].copy()
+    gold["ano"] = gold["ano"].astype("int64")
+    gold[TARGET] = gold[TARGET].astype("int64")
+    return gold
+
+
+def target_by_split(gold: pd.DataFrame) -> pd.DataFrame:
+    """Distribuição do alvo por par e split (n, positivos, taxa)."""
+    g = gold.groupby(["par", "split"])[TARGET].agg(n="count", positivos="sum", taxa="mean")
+    g["taxa"] = g["taxa"].round(3)
+    return g.reset_index()

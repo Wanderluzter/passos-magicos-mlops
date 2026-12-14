@@ -11,13 +11,14 @@ O ciclo completo coberto pelo projeto:
 > **Uso responsável:** as previsões são sinais de apoio à investigação pedagógica. Não são
 > rótulos definitivos sobre um estudante e não substituem a avaliação humana.
 
-> **Status:** estrutura inicial. Alvo, métricas, resultados e versão do modelo ainda estão
-> **a definir** e serão preenchidos conforme o projeto avança.
+> **Status:** alvo definido e etapa de dados pronta (notebook 01). Treino, métricas,
+> resultados e versão do modelo ainda estão **a definir**.
 
 ---
 
 ## Sumário
 - [Problema](#problema)
+- [Dados](#dados)
 - [Estrutura do repositório](#estrutura-do-repositório)
 - [Como reproduzir](#como-reproduzir)
 - [Requisitos obrigatórios](#requisitos-obrigatórios)
@@ -29,16 +30,65 @@ O ciclo completo coberto pelo projeto:
 
 | Item | Definição |
 |---|---|
-| Objetivo | A DEFINIR |
-| Variável-alvo | A DEFINIR (candidata inicial: resultado ligado ao ponto de virada, IPV, ou a acompanhamento adicional, só se houver rótulo observável) |
-| População | A DEFINIR |
-| Unidade de análise | A DEFINIR (ex.: aluno-ano) |
-| Momento da previsão | A DEFINIR |
-| Métrica principal | A DEFINIR |
+| Objetivo | Apontar, logo após o fechamento do PEDE, quais alunos têm mais chance de cair de Pedra no ano seguinte, para priorizar acompanhamento preventivo |
+| Variável-alvo | `queda_pedra = 1` se a Pedra em t+1 for inferior à Pedra em t (Quartzo < Ágata < Ametista < Topázio; cortes de INDE 6, 7 e 8) |
+| População | Alunos avaliados (com INDE) em t e t+1, fora de Quartzo em t e fora da Casa Mágica (fase 11, INDE com outra fórmula) |
+| Unidade de análise | Par aluno-ano (t → t+1) |
+| Momento da previsão | Fechamento do PEDE do ano t: só entram dados do ano t ou anteriores |
+| Validação | Temporal: treino 2022→23, validação 2023→24, teste 2024→25; GroupKFold por aluno no treino |
+| Métrica principal | PR-AUC (a definir no quality gate antes do treino) |
+| Baselines obrigatórios | INDE de t e distância do INDE ao corte inferior da Pedra atual |
 | Limitações | Ver [`docs/model_card.md`](docs/model_card.md) |
 
-Indicadores da base: IAN, IDA, IEG, IAA, IPS, IPP, IPV e INDE, além de ano e fase
-(conferir nomes e definições no dicionário de dados).
+## Dados
+
+Base: `BASE DE DADOS PEDE - DATATHON.xlsx`, do
+[repositório oficial do case](https://github.com/FIAP/Pos_Tech_DTAT/tree/main/Fase%205/Datathon)
+(abas PEDE2022 a PEDE2025). A base **não** é versionada aqui.
+
+| Camada | Tabela Delta | Conteúdo |
+|---|---|---|
+| bronze | `pede_bronze` | as 4 abas como vieram (texto), colunas com nome saneado + `ano` |
+| bronze | `pede_bronze_colunas` | nome original x nome na bronze |
+| silver | `pede_silver` | aluno-ano, nomes iguais entre anos, tipos numéricos, sem nome, avaliadores, escola e turma |
+| silver | `pede_ligacao_ra` | ligação dos RA renumerados em 2025 aos RA de 2024 |
+| gold | `pede_features` | pares t → t+1 com `split`, features do ano t e o alvo |
+| — | `pede_qualidade` | todas as checagens de qualidade |
+
+Resultado das checagens com a base completa:
+
+| Aba | Alunos | Achados na origem |
+|---|---|---|
+| PEDE2022 | 860 | sem IPP; Inglês com 577 nulos |
+| PEDE2023 | 1.014 | 83 sem INDE/Pedra; 399 idades gravadas como data; 26 IPV acima de 10 (até 10,01) |
+| PEDE2024 | 1.156 | 102 sem INDE; Pedra "INCLUIR" em 38; 122 IAA acima de 10 (até 10,002); ano de ingresso truncado em 2021 |
+| PEDE2025 | 1.062 | RA renumerado (727 de 754 alunos com histórico religados a 2024); Casa Mágica (fase 11) |
+
+| Par | Na população | Caíram de Pedra | Taxa | Split |
+|---|---|---|---|---|
+| 2022→2023 | 522 | 146 | 28,0% | treino |
+| 2023→2024 | 636 | 175 | 27,5% | validação |
+| 2024→2025 | 657 | 226 | 34,4% | teste |
+
+Sem RA ou chave aluno-ano duplicados, sem valores fora da faixa depois da limpeza. A Pedra
+recalculada pelo INDE bate com a registrada em 97,4% (2022), 100% (2023 e 2024) e 99,6% (2025).
+
+Principais regras (detalhes em `src/data.py`, `src/features.py` e no notebook 01):
+
+- Pedra recalculada pelo INDE com os cortes 6, 7 e 8 (resolve "INCLUIR" e vazios).
+- Indicadores até 0,05 acima ou abaixo da faixa 0-10 viram a borda; além disso, nulo.
+- RA de 2025 religado a 2024 pelo "INDE 24" da própria aba + gênero, só com par único.
+- Ano de ingresso: menor valor já registrado para o aluno até o ano da linha (2024 e 2025
+  gravam 2021 para quem entrou antes).
+- Features só do ano t ou anteriores; `inde_t1` e `pedra_ord_t1` ficam na gold só para
+  auditoria e estão em `features.forbidden` (o código falha se virarem feature).
+- `ipp` não existe em 2022 e `inde_anterior` é nulo em 2022 (a aba não traz o INDE de 2021).
+
+Para rodar localmente (só agregados são impressos):
+
+```bash
+python -m src.pipeline "data/raw/BASE DE DADOS PEDE - DATATHON.xlsx"
+```
 
 ## Estrutura do repositório
 
@@ -61,7 +111,8 @@ passos-magicos-mlops/
 ├── src/
 │   ├── config.py             # leitura do config
 │   ├── data.py               # ingestão e verificações de qualidade
-│   ├── features.py           # features, pré-processamento, guarda contra vazamento
+│   ├── features.py           # pares t → t+1, alvo, features, guarda contra vazamento
+│   ├── pipeline.py           # etapa de dados ponta a ponta (bronze, silver, gold, qualidade)
 │   ├── train.py              # baseline, candidatos, log no MLflow
 │   ├── evaluate.py           # métricas e quality gate
 │   ├── predict.py            # validação de entrada e inferência
@@ -70,6 +121,8 @@ passos-magicos-mlops/
 ├── tests/
 │   ├── test_input_validation.py
 │   ├── test_data_quality.py
+│   ├── test_pede_data.py     # leitura e padronização da base (dados sintéticos)
+│   ├── test_features_pairs.py  # pares, alvo e vazamento (dados sintéticos)
 │   ├── test_quality_gate.py
 │   └── test_client.py
 ├── docs/
@@ -101,8 +154,9 @@ e coloque em `data/raw/` (a pasta é ignorada pelo Git).
 
 1. Crie a conta em https://www.databricks.com/learn/free-edition.
 2. Em **Workspace**, crie um **Git folder** apontando para este repositório.
-3. Em **Catalog**, crie o schema e um Volume (nomes em `configs/config.yaml`) e faça
-   upload da base original para o Volume.
+3. Rode a primeira célula do notebook 01: ela cria o Volume `workspace.default.raw`.
+   Depois, em **Catalog > workspace > default > Volumes > raw**, use **Upload to this
+   volume** e envie `BASE DE DADOS PEDE - DATATHON.xlsx` com esse nome.
 4. Rode os notebooks em ordem:
    1. `01_data_quality_and_features`: ingestão em Delta, qualidade e features.
    2. `02_train_and_evaluate`: baseline, candidatos, MLflow e quality gate.
@@ -114,8 +168,8 @@ e coloque em `data/raw/` (a pasta é ignorada pelo Git).
 
 | # | Requisito | Onde está | Status |
 |---|---|---|---|
-| 1 | Definição do problema e do alvo | `docs/model_card.md`, notebook 01 | ☐ |
-| 2 | Qualidade e preparação dos dados | `src/data.py`, notebook 01 | ☐ |
+| 1 | Definição do problema e do alvo | `docs/model_card.md`, notebook 01 | ✅ |
+| 2 | Qualidade e preparação dos dados | `src/data.py`, `src/features.py`, notebook 01 | ✅ (falta rodar na Databricks) |
 | 3 | Baseline e comparação de modelos | `src/train.py`, `src/evaluate.py`, notebook 02 | ☐ |
 | 4 | Experimentos com MLflow | `src/train.py`, notebook 02 | ☐ |
 | 5 | Registro e versionamento | notebook 03 | ☐ |
