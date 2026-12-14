@@ -22,7 +22,14 @@
 # MAGIC - **Baselines:** INDE do ano t e distância do INDE ao corte inferior da Pedra atual
 # MAGIC   (regressão logística de uma variável, para ter probabilidade).
 # MAGIC - **Candidatos:** regressão logística (todas as features, padronizadas) e gradient boosting
-# MAGIC   raso (HistGradientBoosting).
+# MAGIC   raso (HistGradientBoosting). Na rodada 2, os mesmos modelos com features derivadas
+# MAGIC   (distância ao corte de cima, posição na faixa da Pedra, cada indicador menos o INDE),
+# MAGIC   calculadas dentro do Pipeline, e um gradient boosting com restrição monotônica na
+# MAGIC   distância ao corte de baixo.
+# MAGIC - **Rodadas:** a rodada 1 reprovou no gate. A rodada 2 foi registrada no config (commit
+# MAGIC   `dca6181`) antes de rodar, com o mesmo gate. O teste já tinha sido visto na rodada 1,
+# MAGIC   então o resultado de teste da rodada 2 pode ser otimista; isso fica registrado no run
+# MAGIC   (tag `teste_ja_visto`). Não haverá rodada 3 sobre o mesmo teste.
 # MAGIC - **Campeão:** o candidato com maior PR-AUC na validação. Só ele vai ao teste.
 # MAGIC - **Threshold:** o maior valor que ainda dá recall ≥ 0,70 na validação (perder um aluno
 # MAGIC   que vai cair custa mais que um acompanhamento preventivo a mais). Fica fixo no teste.
@@ -110,7 +117,8 @@ display(target_by_split(gold))  # noqa: F821
 # MAGIC ## 2. Critérios do quality gate (definidos antes do treino)
 # MAGIC
 # MAGIC Fixados no commit `f5f321d` ("Quality gate e protocolo de treino definidos antes do
-# MAGIC treino"), antes de rodar este notebook e antes de avaliar qualquer modelo no teste.
+# MAGIC treino"), antes de rodar este notebook e antes de avaliar qualquer modelo no teste, e
+# MAGIC mantidos sem mudança na rodada 2.
 # MAGIC O campeão só é promovido se passar em **todos** os critérios, **nas duas etapas**:
 # MAGIC
 # MAGIC | Critério | Regra | Por quê |

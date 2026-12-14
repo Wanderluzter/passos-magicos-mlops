@@ -12,8 +12,9 @@ O ciclo completo coberto pelo projeto:
 > rótulos definitivos sobre um estudante e não substituem a avaliação humana.
 
 > **Status:** alvo definido, etapa de dados pronta (notebook 01) e treino e avaliação prontos
-> (notebook 02). Na execução com a base completa, o candidato foi **reprovado** no quality
-> gate (ver [Treino e avaliação](#treino-e-avaliação)). Registro e deploy: notebook 03.
+> (notebook 02). Na execução com a base completa, os candidatos foram **reprovados** no quality
+> gate nas duas rodadas (ver [Treino e avaliação](#treino-e-avaliação)). Registro e deploy:
+> notebook 03.
 
 ---
 
@@ -98,29 +99,36 @@ Notebook 02, `src/train.py` e `src/evaluate.py`. Protocolo e quality gate ficam 
 `configs/config.yaml` e foram fixados no commit `f5f321d`, antes do treino.
 
 - **Hiperparâmetros:** GroupKFold por aluno (5 dobras) dentro do treino 2022→23.
-- **Validação 2023→24:** os dois baselines e os dois candidatos (regressão logística e
-  gradient boosting raso) treinados em 2022→23. O campeão é o candidato de maior PR-AUC.
+- **Validação 2023→24:** os dois baselines e os candidatos treinados em 2022→23. O campeão é o
+  candidato de maior PR-AUC.
 - **Teste 2024→25:** só o campeão e os baselines, retreinados em 2022→24, avaliados uma vez.
 - **Threshold:** maior valor com recall ≥ 0,70 na validação, fixo no teste (perder um aluno que
   vai cair custa mais que um acompanhamento a mais).
 - **Quality gate:** PR-AUC ≥ melhor baseline + 0,01, ROC-AUC ≥ melhor baseline, recall ≥ 0,60
   e Brier skill ≥ 0, na validação **e** no teste.
+- **Rodadas:** rodada 1 com regressão logística e gradient boosting raso. Rodada 2 (registrada
+  no config no commit `dca6181`, antes de rodar, com o mesmo gate) acrescenta features
+  derivadas dentro do Pipeline e um gradient boosting monotônico. O teste já tinha sido visto
+  na rodada 1, e isso fica registrado (tag `teste_ja_visto` no MLflow).
 
-Resultado com a base completa (14/12/2026):
+Resultado com a base completa (14/12/2026, scikit-learn 1.10):
 
 | Etapa | Modelo | ROC-AUC | PR-AUC | Recall | Precisão | Sinalizados |
 |---|---|---|---|---|---|---|
 | Validação | baseline INDE | 0,510 | 0,279 | 0,70 | 0,28 | 69% |
 | Validação | baseline distância ao corte | **0,661** | **0,405** | 0,70 | 0,36 | 54% |
 | Validação | regressão logística | 0,628 | 0,334 | 0,70 | 0,36 | 54% |
-| Validação | gradient boosting (campeão) | 0,604 | 0,366 | 0,70 | 0,33 | 60% |
+| Validação | gradient boosting | 0,604 | 0,366 | 0,70 | 0,33 | 60% |
+| Validação | regressão logística + derivadas | 0,647 | 0,349 | 0,70 | 0,38 | 51% |
+| Validação | gradient boosting + derivadas (campeão) | 0,640 | 0,386 | 0,70 | 0,34 | 58% |
+| Validação | gradient boosting monotônico | 0,645 | 0,376 | 0,70 | 0,34 | 56% |
 | Teste | baseline INDE | 0,418 | 0,285 | 0,81 | 0,34 | 82% |
 | Teste | baseline distância ao corte | 0,652 | 0,485 | 0,64 | 0,44 | 50% |
-| Teste | gradient boosting (campeão) | **0,673** | **0,527** | 0,73 | 0,44 | 57% |
+| Teste | gradient boosting + derivadas (campeão) | **0,676** | **0,520** | 0,75 | 0,45 | 58% |
 
-**Quality gate: reprovado.** O campeão passa no teste, mas perde da distância ao corte na
-validação, quando treina só com 522 pares de 2022→23. Detalhes, análise de erros e calibração
-em [`docs/model_card.md`](docs/model_card.md).
+**Quality gate: reprovado nas duas rodadas.** O campeão passa no teste, mas perde da distância
+ao corte na validação, quando treina só com 522 pares de 2022→23. Nenhum modelo treinado é
+promovido. Detalhes, análise de erros e calibração em [`docs/model_card.md`](docs/model_card.md).
 
 No MLflow (experimento `/Shared/passos-magicos-mlops`): run pai `02_treino_e_avaliacao`,
 runs filhos `validacao_<modelo>` e `teste_<modelo>`. O run do campeão tem a tag
@@ -136,7 +144,8 @@ python -m src.train "data/raw/BASE DE DADOS PEDE - DATATHON.xlsx"
 ```
 
 Os números da tabela saíram do scikit-learn 1.10; outras versões mudam um pouco o gradient
-boosting (com o 1.5.2: validação PR-AUC 0,376, teste 0,510), sem mudar a decisão do gate.
+boosting (com o 1.5.2 o campeão da rodada 2 é o monotônico: validação PR-AUC 0,395, teste
+0,561), sem mudar a decisão do gate.
 
 ## Estrutura do repositório
 
@@ -219,11 +228,11 @@ e coloque em `data/raw/` (a pasta é ignorada pelo Git).
 | # | Requisito | Onde está | Status |
 |---|---|---|---|
 | 1 | Definição do problema e do alvo | `docs/model_card.md`, notebook 01 | ✅ |
-| 2 | Qualidade e preparação dos dados | `src/data.py`, `src/features.py`, notebook 01 | ✅ (falta rodar na Databricks) |
+| 2 | Qualidade e preparação dos dados | `src/data.py`, `src/features.py`, notebook 01 | ✅ |
 | 3 | Baseline e comparação de modelos | `src/train.py`, `src/evaluate.py`, notebook 02 | ✅ (falta rodar na Databricks) |
 | 4 | Experimentos com MLflow | `src/train.py`, notebook 02 | ✅ (falta rodar na Databricks) |
 | 5 | Registro e versionamento | notebook 03 | ☐ |
-| 6 | Quality gate | `configs/config.yaml`, `src/evaluate.py`, notebook 02 | ✅ critérios e resultado (reprovado) |
+| 6 | Quality gate | `configs/config.yaml`, `src/evaluate.py`, notebook 02 | ✅ critérios e resultado (reprovado nas duas rodadas) |
 | 7 | Deploy e inferência (com entrada inválida) | `src/predict.py`, notebook 03, testes | ☐ |
 | 8 | Consumo demonstrável | `src/client.py`, notebook 03 | ☐ |
 | 9 | Monitoramento e governança | `src/monitoring.py`, `docs/monitoring_plan.md` | ☐ |

@@ -51,46 +51,62 @@
   probabilidade), calibração por faixa.
 - **Baselines:** regressão logística de uma variável com o INDE de t e com a distância do INDE
   ao corte inferior da Pedra atual.
-- **Candidatos:** regressão logística com todas as features (C escolhido no CV) e gradient
-  boosting raso (HistGradientBoosting, profundidade 2 ou 3). Campeão = maior PR-AUC na
-  validação: **gradient boosting** (profundidade 3, 300 iterações, taxa 0,05).
-- **Threshold:** maior valor com recall ≥ 0,70 na validação (0,157 no campeão), fixo no
+- **Candidatos, rodada 1:** regressão logística com todas as features (C escolhido no CV) e
+  gradient boosting raso (HistGradientBoosting, profundidade 2 ou 3).
+- **Candidatos, rodada 2** (registrados no config no commit `dca6181`, antes de rodar, com o
+  mesmo gate): os mesmos dois modelos com features derivadas calculadas dentro do Pipeline
+  (distância ao corte de cima, posição do INDE na faixa da Pedra, cada indicador menos o
+  INDE) e um gradient boosting com restrição monotônica (o risco nunca sobe quando o aluno se
+  afasta do corte de baixo). Os candidatos da rodada 1 continuam na disputa.
+- **Campeão** (maior PR-AUC na validação entre todos os candidatos): **gradient boosting com
+  features derivadas** (profundidade 3, 100 iterações, taxa 0,05, folhas com 20 ou mais).
+- **Threshold:** maior valor com recall ≥ 0,70 na validação (0,205 no campeão), fixo no
   teste. Falso negativo = aluno que vai cair fica sem acompanhamento (erro mais caro); falso
   positivo = atenção extra sem necessidade (custo de tempo da equipe e risco de rótulo).
 
-Resultados com a base completa (execução local de 14/12/2026, mesmo código do notebook 02):
+Resultados com a base completa (execução local de 14/12/2026, scikit-learn 1.10, mesmo código
+do notebook 02):
 
 | Etapa | Modelo | ROC-AUC | PR-AUC | Recall | Precisão | Alunos sinalizados | Brier skill |
 |---|---|---|---|---|---|---|---|
 | Validação 2023→24 | baseline INDE | 0,510 | 0,279 | 0,70 | 0,28 | 69% | -0,015 |
 | Validação 2023→24 | baseline distância ao corte | **0,661** | **0,405** | 0,70 | 0,36 | 54% | 0,062 |
 | Validação 2023→24 | regressão logística | 0,628 | 0,334 | 0,70 | 0,36 | 54% | 0,027 |
-| Validação 2023→24 | gradient boosting (campeão) | 0,604 | 0,366 | 0,70 | 0,33 | 60% | -0,062 |
+| Validação 2023→24 | gradient boosting | 0,604 | 0,366 | 0,70 | 0,33 | 60% | -0,062 |
+| Validação 2023→24 | regressão logística + derivadas | 0,647 | 0,349 | 0,70 | 0,38 | 51% | 0,038 |
+| Validação 2023→24 | gradient boosting + derivadas (campeão) | 0,640 | 0,386 | 0,70 | 0,34 | 58% | 0,029 |
+| Validação 2023→24 | gradient boosting monotônico | 0,645 | 0,376 | 0,70 | 0,34 | 56% | 0,017 |
 | Teste 2024→25 | baseline INDE | 0,418 | 0,285 | 0,81 | 0,34 | 82% | -0,015 |
 | Teste 2024→25 | baseline distância ao corte | 0,652 | 0,485 | 0,64 | 0,44 | 50% | 0,055 |
-| Teste 2024→25 | gradient boosting (campeão) | **0,673** | **0,527** | 0,73 | 0,44 | 57% | 0,047 |
+| Teste 2024→25 | gradient boosting + derivadas (campeão) | **0,676** | **0,520** | 0,75 | 0,45 | 58% | 0,077 |
 
-- **Quality gate (critérios em `configs/config.yaml`, fixados antes do treino):** PR-AUC ≥
-  melhor baseline + 0,01, ROC-AUC ≥ melhor baseline, recall ≥ 0,60 e Brier skill ≥ 0, na
-  validação **e** no teste.
-- **Resultado: REPROVADO.** No teste o campeão passa em tudo (PR-AUC +0,042 sobre a distância
-  ao corte). Na validação perde da distância ao corte em PR-AUC (0,366 contra 0,405) e ROC-AUC
-  (0,604 contra 0,661) e tem Brier skill negativo. Pela regra definida antes, o candidato não
-  pode ser promovido.
-- **Versão das bibliotecas:** os números acima saíram do scikit-learn 1.10. Com o 1.5.2 o
-  gradient boosting fica um pouco diferente (validação PR-AUC 0,376, teste 0,510), e o gate
-  continua reprovado. As versões usadas ficam registradas como parâmetros no run do MLflow.
+- **Quality gate (critérios em `configs/config.yaml`, fixados antes do treino e iguais nas duas
+  rodadas):** PR-AUC ≥ melhor baseline + 0,01, ROC-AUC ≥ melhor baseline, recall ≥ 0,60 e
+  Brier skill ≥ 0, na validação **e** no teste.
+- **Resultado: REPROVADO nas duas rodadas.** Rodada 1: campeão gradient boosting, validação
+  PR-AUC 0,366 contra 0,405 da distância ao corte (teste 0,527 contra 0,485). Rodada 2: as
+  features derivadas melhoraram a validação (PR-AUC 0,386, ROC-AUC 0,640, Brier skill
+  positivo), mas o campeão ainda perde da distância ao corte em PR-AUC e ROC-AUC na validação.
+  No teste passa em tudo (PR-AUC +0,034).
+- **Desvio de protocolo, registrado:** o teste 2024→25 já tinha sido visto na rodada 1, então
+  o número de teste da rodada 2 pode ser otimista. Na rodada 2 o teste foi avaliado uma vez,
+  só para o campeão escolhido na validação. O run do MLflow leva a tag `teste_ja_visto=true`.
+  Não haverá rodada 3 sobre o mesmo teste.
+- **Versão das bibliotecas:** com o scikit-learn 1.5.2 o campeão da rodada 2 muda para o
+  gradient boosting monotônico (validação PR-AUC 0,395, teste 0,561), e o gate continua
+  reprovado. As versões usadas ficam registradas como parâmetros no run do MLflow.
 - **Leitura:** com só 522 pares de treino (2022→23, sem IPP e sem histórico do ano anterior),
-  nenhum candidato supera a regra simples da distância ao corte. Com 2022→24 no treino, o
-  gradient boosting passa a ganhar dela no teste. O ganho existe, mas não foi demonstrado nas
-  duas janelas, que era a exigência.
-- **Análise de erros (teste, campeão):** o modelo erra mais longe do corte (distância de 0,5 a
-  1,0: recall 0,55) e acerta mais perto dele (abaixo de 0,25: recall 0,87). Na validação, a
-  fase 3 a 5 recebe muitos alertas (73%) para uma taxa real de 15%. Recall parecido entre
-  meninas (0,71) e meninos (0,76). Escola privada tem taxa de queda bem menor (13% contra 37%).
-- **Calibração:** no teste o modelo subestima o risco nas faixas baixas (a taxa de queda subiu
-  de 27,5% para 34,4%); na validação superestima nas faixas altas.
-- **Importância (permutação na validação):** distância ao corte, IAA, idade, IPV e INDE.
+  nenhum candidato supera a regra simples da distância ao corte na validação. Treinados com
+  2022→24, os modelos ganham dela no teste. O ganho pode existir, mas não foi demonstrado nas
+  duas janelas, que era a exigência. **Decisão: nenhum modelo treinado é promovido.**
+- **Análise de erros (teste, campeão da rodada 2):** o modelo erra mais longe do corte
+  (distância de 0,5 a 1,0: recall 0,52) e acerta mais perto dele (abaixo de 0,25: recall
+  0,95). Na fase 3 a 5, 52% dos alunos são sinalizados para uma taxa real de 16%. Recall
+  parecido entre meninas (0,73) e meninos (0,78). Escola privada tem taxa de queda bem menor
+  (13% contra 37%).
+- **Calibração:** no teste o modelo subestima o risco nas faixas de score abaixo de 0,3 (a taxa
+  de queda subiu de 27,5% para 34,4%); na validação superestima na faixa mais alta.
+- **Importância (permutação na validação, colunas de entrada):** INDE, IEG, idade, IAA e IPV.
 
 ## Assinatura (entrada e saída)
 - **Entrada:** ver `input_schema` em `configs/config.yaml` (a confirmar com o dicionário).
