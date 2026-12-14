@@ -137,6 +137,38 @@ training:
         learning_rate: [0.05]
         max_iter: [100, 300]
         min_samples_leaf: [20]
+    # Rodada 2 (ver ``rodada`` abaixo): os mesmos modelos com as features derivadas de
+    # src/features.py::DerivedFeatures, calculadas dentro do Pipeline.
+    regressao_logistica_derivadas:
+      modelo: regressao_logistica
+      derivadas: true
+      param_grid: {C: [0.01, 0.1, 1.0]}
+    gradient_boosting_derivadas:
+      modelo: gradient_boosting
+      derivadas: true
+      param_grid:
+        max_depth: [2, 3]
+        learning_rate: [0.05]
+        max_iter: [100, 300]
+        min_samples_leaf: [20]
+    gradient_boosting_monotonico:              # risco nunca sobe quando o aluno se afasta
+      modelo: gradient_boosting                # do corte de baixo da Pedra
+      derivadas: true
+      monotonico: {dist_corte_inferior: -1, posicao_faixa: -1}
+      param_grid:
+        max_depth: [2, 3]
+        learning_rate: [0.05]
+        max_iter: [100, 300]
+        min_samples_leaf: [20]
+  # Rodadas. Rodada 1 (commits f5f321d e a4e9d03, 14/12/2026): só os dois primeiros
+  # candidatos; campeão gradient_boosting, REPROVADO no gate (perdeu da distância ao corte
+  # na validação). Rodada 2 (14/12/2026, escolha do Leo): os candidatos acima foram
+  # definidos e registrados neste arquivo antes de rodar; o gate não mudou. Desvio de
+  # protocolo: o teste 2024->25 já tinha sido visto na rodada 1, então o resultado de teste
+  # da rodada 2 pode ser otimista. Na rodada 2, o teste é avaliado uma única vez, só para
+  # o campeão escolhido na validação. Não haverá rodada 3 sobre o mesmo teste.
+  rodada: 2
+  teste_ja_visto: true
   # Escolha do campeão entre os candidatos: maior PR-AUC na validação 2023->24.
   # Só o campeão é avaliado no teste (os outros candidatos nunca veem o teste).
   selection_metric: pr_auc

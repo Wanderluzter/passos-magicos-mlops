@@ -55,7 +55,7 @@ from src.evaluate import (
     gate_table,
     threshold_for_recall,
 )
-from src.features import TARGET, assert_no_leakage, build_preprocessor
+from src.features import TARGET, DerivedFeatures, assert_no_leakage, build_preprocessor
 
 SPLITS = ("treino", "validacao", "teste")
 MISSING_CATEGORY = "sem informação"
@@ -160,18 +160,47 @@ def make_baseline(feature: str) -> Pipeline:
     return Pipeline([("prep", select), ("clf", LogisticRegression(max_iter=1000))])
 
 
-def make_logistic(numeric: list[str], categorical: list[str], seed: int = 42) -> Pipeline:
-    """Regressão logística com imputação, padronização e one-hot (ajustados só no treino)."""
-    return Pipeline(
-        [
-            ("prep", build_preprocessor(numeric, categorical)),
-            ("clf", LogisticRegression(max_iter=5000, random_state=seed)),
-        ]
-    )
+def _derived_step(cfg: dict[str, Any]) -> DerivedFeatures:
+    return DerivedFeatures(cuts=tuple(float(c) for c in cfg["data"]["pedra_cuts"]))
 
 
-def make_gradient_boosting(numeric: list[str], categorical: list[str], seed: int = 42) -> Pipeline:
-    """Gradient boosting raso (HistGradientBoosting trata nulos nas numéricas sozinho)."""
+def make_logistic(
+    numeric: list[str],
+    categorical: list[str],
+    seed: int = 42,
+    derived: DerivedFeatures | None = None,
+) -> Pipeline:
+    """Regressão logística com imputação, padronização e one-hot (ajustados só no treino).
+
+    Com ``derived``, as features derivadas são calculadas no primeiro passo do Pipeline.
+    """
+    steps: list[tuple[str, Any]] = []
+    if derived is not None:
+        steps.append(("derivadas", derived))
+        numeric = numeric + derived.new_columns()
+    steps += [
+        ("prep", build_preprocessor(numeric, categorical)),
+        ("clf", LogisticRegression(max_iter=5000, random_state=seed)),
+    ]
+    return Pipeline(steps)
+
+
+def make_gradient_boosting(
+    numeric: list[str],
+    categorical: list[str],
+    seed: int = 42,
+    derived: DerivedFeatures | None = None,
+    monotonic: dict[str, int] | None = None,
+) -> Pipeline:
+    """Gradient boosting raso (HistGradientBoosting trata nulos nas numéricas sozinho).
+
+    ``monotonic`` força a direção do efeito de algumas features (ex.: ``-1`` em
+    ``dist_corte_inferior``: mais longe do corte nunca aumenta o risco).
+    """
+    steps: list[tuple[str, Any]] = []
+    if derived is not None:
+        steps.append(("derivadas", derived))
+        numeric = numeric + derived.new_columns()
     prep = ColumnTransformer(
         [
             # VarianceThreshold descarta colunas todas nulas ou constantes no treino (ipp e
@@ -183,23 +212,40 @@ def make_gradient_boosting(numeric: list[str], categorical: list[str], seed: int
                 OneHotEncoder(handle_unknown="ignore", sparse_output=False),
                 categorical,
             ),
-        ]
+        ],
+        verbose_feature_names_out=False,
     )
     clf = HistGradientBoostingClassifier(random_state=seed)
-    return Pipeline([("prep", prep), ("clf", clf)])
+    if monotonic:
+        unknown = sorted(set(monotonic) - set(numeric))
+        if unknown:
+            raise KeyError(f"Restrição monotônica em feature que não existe: {unknown}")
+        prep.set_output(transform="pandas")
+        clf.set_params(monotonic_cst={k: int(v) for k, v in monotonic.items()})
+    return Pipeline([*steps, ("prep", prep), ("clf", clf)])
 
 
 def make_candidate(name: str, cfg: dict[str, Any]) -> Pipeline:
-    """Candidato pelo nome do config (``training.candidates``)."""
+    """Candidato pelo nome do config (``training.candidates``).
+
+    Opções por candidato: ``modelo`` (tipo, padrão = o próprio nome), ``derivadas`` (liga as
+    features derivadas da rodada 2) e ``monotonico`` (só gradient boosting).
+    """
     numeric, categorical = feature_lists(cfg)
     seed = int(cfg["project"]["random_seed"])
-    builders = {
-        "regressao_logistica": make_logistic,
-        "gradient_boosting": make_gradient_boosting,
-    }
-    if name not in builders:
-        raise KeyError(f"Candidato desconhecido: {name}. Opções: {sorted(builders)}")
-    return builders[name](numeric, categorical, seed)
+    ccfg = (cfg["training"]["candidates"].get(name) or {}) if "training" in cfg else {}
+    kind = ccfg.get("modelo", name)
+    derived = _derived_step(cfg) if ccfg.get("derivadas") else None
+    if kind == "regressao_logistica":
+        return make_logistic(numeric, categorical, seed, derived=derived)
+    if kind == "gradient_boosting":
+        return make_gradient_boosting(
+            numeric, categorical, seed, derived=derived, monotonic=ccfg.get("monotonico")
+        )
+    raise KeyError(
+        f"Candidato desconhecido: {name} (modelo {kind}). "
+        "Opções: regressao_logistica, gradient_boosting"
+    )
 
 
 def tune(
@@ -528,6 +574,10 @@ def _log_sklearn_model(model, name: str, **kwargs):
             )
         except ImportError:
             pass
+    if "code_paths" in params:
+        # o Pipeline pode ter transformadores do projeto (src.features.DerivedFeatures);
+        # o pacote src vai junto com o modelo para o Model Serving conseguir carregá-lo.
+        kwargs.setdefault("code_paths", [str(REPO_ROOT / "src")])
     return mlflow.sklearn.log_model(model, **{key: name}, **kwargs)
 
 
@@ -629,6 +679,7 @@ def log_experiment(
                 "etapa": "02_treino_e_avaliacao",
                 "campeao": res.champion,
                 "quality_gate": gate_status,
+                "teste_ja_visto": str(bool(cfg["training"].get("teste_ja_visto", False))).lower(),
             }
         )
         mlflow.log_params(
@@ -640,6 +691,7 @@ def log_experiment(
                 "recall_alvo": cfg["training"]["threshold"]["target_recall"],
                 "cv_folds": cfg["validation"].get("cv_folds", 5),
                 "seed": cfg["project"]["random_seed"],
+                "rodada": cfg["training"].get("rodada", 1),
                 "sklearn_version": sklearn.__version__,
                 "mlflow_version": mlflow.__version__,
                 **{f"n_{s}": int(v["n"]) for s, v in res.sizes.items()},

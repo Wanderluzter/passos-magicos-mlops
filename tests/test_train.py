@@ -15,13 +15,14 @@ from src.evaluate import (
     stage_gate,
     threshold_for_recall,
 )
-from src.features import LeakageError
+from src.features import TARGET, DerivedFeatures, LeakageError
 from src.train import (
     MISSING_CATEGORY,
     aggregated_input_example,
     feature_lists,
     find_champion_run,
     log_experiment,
+    make_candidate,
     prepare_features,
     run_experiment,
 )
@@ -32,11 +33,11 @@ def small_cfg():
     """Config real com grade e CV menores, para o teste rodar rápido."""
     cfg = copy.deepcopy(load_config())
     cfg["validation"]["cv_folds"] = 3
-    cfg["training"]["candidates"]["regressao_logistica"]["param_grid"] = {"C": [0.1, 1.0]}
-    cfg["training"]["candidates"]["gradient_boosting"]["param_grid"] = {
-        "max_depth": [2],
-        "max_iter": [50],
-    }
+    for name, ccfg in cfg["training"]["candidates"].items():
+        if ccfg.get("modelo", name) == "gradient_boosting":
+            ccfg["param_grid"] = {"max_depth": [2], "max_iter": [50]}
+        else:
+            ccfg["param_grid"] = {"C": [0.1, 1.0]}
     return cfg
 
 
@@ -217,17 +218,13 @@ def test_input_example_is_aggregated(small_cfg):
 
 def test_run_experiment_follows_protocol(small_cfg):
     res = run_experiment(synthetic_gold(small_cfg), small_cfg)
-    assert set(res.validation) == {
-        "baseline_inde", "baseline_dist_corte", "regressao_logistica", "gradient_boosting"
-    }
-    assert res.champion in {"regressao_logistica", "gradient_boosting"}
-    best = max(
-        ["regressao_logistica", "gradient_boosting"],
-        key=lambda n: res.validation[n].metrics["pr_auc"],
-    )
+    candidates = list(small_cfg["training"]["candidates"])
+    baselines = list(small_cfg["training"]["baselines"])
+    assert set(res.validation) == set(baselines + candidates)
+    best = max(candidates, key=lambda n: res.validation[n].metrics["pr_auc"])
     assert res.champion == best
     # só baselines e campeão veem o teste, com o threshold escolhido na validação
-    assert set(res.test) == {"baseline_inde", "baseline_dist_corte", res.champion}
+    assert set(res.test) == {*baselines, res.champion}
     for name, mr in res.test.items():
         assert mr.threshold == res.validation[name].threshold
         assert mr.train_window == "2022->2023, 2023->2024"
@@ -235,8 +232,47 @@ def test_run_experiment_follows_protocol(small_cfg):
     assert res.validation[res.champion].metrics["recall"] >= 0.70
     assert set(res.gate.details) == {"validacao", "teste"}
     comp = res.comparison()
-    assert len(comp) == 7 and comp["campeao"].sum() == 2
+    assert len(comp) == len(baselines) + len(candidates) + len(res.test)
+    assert comp["campeao"].sum() == 2
     assert "ra" not in res.errors["teste"].columns
+
+
+def test_derived_features_values():
+    X = pd.DataFrame(
+        {"inde": [6.5, 7.9, 8.4, np.nan], "ida": [7.5, 7.0, 9.0, 5.0], "ieg": 8.0,
+         "ips": 7.0, "ipv": 7.0, "iaa": 8.0, "ian": 5.0}
+    )
+    t = DerivedFeatures(cuts=(6.0, 7.0, 8.0), topo=10.0).fit(X)
+    out = t.transform(X)
+    assert np.allclose(out["dist_corte_superior"][:3], [0.5, 0.1, 1.6])
+    assert np.allclose(out["posicao_faixa"][:3], [0.5, 0.9, 0.2])
+    assert np.allclose(out["ida_menos_inde"][:3], [1.0, -0.9, 0.6])
+    assert out.loc[3, ["dist_corte_superior", "posicao_faixa"]].isna().all()
+    assert list(t.get_feature_names_out()) == list(out.columns)
+
+
+def test_config_candidates_build_and_monotonic(small_cfg):
+    for name in small_cfg["training"]["candidates"]:
+        model = make_candidate(name, small_cfg)
+        assert "clf" in model.named_steps
+    cfg = copy.deepcopy(small_cfg)
+    cfg["training"]["candidates"]["gb_mono"] = {
+        "modelo": "gradient_boosting", "derivadas": True,
+        "monotonico": {"dist_corte_inferior": -1},
+    }
+    gold = synthetic_gold(cfg)
+    tr = gold[gold["split"] == "treino"]
+    model = make_candidate("gb_mono", cfg).fit(prepare_features(tr, cfg), tr[TARGET])
+    # com a restrição, afastar o aluno do corte de baixo nunca aumenta o risco
+    X = prepare_features(tr.head(1), cfg)
+    grid = pd.concat([X] * 6, ignore_index=True)
+    grid["dist_corte_inferior"] = np.linspace(0.0, 1.0, 6)
+    p = model.predict_proba(grid)[:, 1]
+    assert np.all(np.diff(p) <= 1e-12)
+    cfg["training"]["candidates"]["ruim"] = {"modelo": "gradient_boosting",
+                                             "monotonico": {"nao_existe": -1}}
+    with pytest.raises(KeyError):
+        make_candidate("ruim", cfg)
 
 
 def test_log_experiment_and_find_champion(small_cfg, tmp_path):

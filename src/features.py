@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
@@ -91,6 +92,63 @@ def add_derived_features(df: pd.DataFrame, cuts: list[float]) -> pd.DataFrame:
     out["delta_inde"] = out["inde"] - out["inde_anterior"]
     out["defasagem_negativa"] = (out["defasagem"] < 0).astype(float).where(out["defasagem"].notna())
     return out
+
+
+# ---------------------------------------------------------------------------
+# Rodada 2: features derivadas dentro do Pipeline do modelo
+# ---------------------------------------------------------------------------
+
+DERIVED_COMPONENTS = ("ida", "ieg", "ips", "ipv", "iaa", "ian")
+
+
+class DerivedFeatures(BaseEstimator, TransformerMixin):
+    """Acrescenta features calculadas da própria linha (ano t), dentro do Pipeline.
+
+    Ficam no Pipeline, e não na tabela gold, para o modelo implantado receber só as colunas
+    brutas do PEDE do ano t e calcular o resto sozinho. Não aprende nada no ``fit``.
+
+    - ``dist_corte_superior``: quanto falta para subir de Pedra (Topázio usa ``topo``).
+    - ``posicao_faixa``: posição do INDE dentro da faixa da Pedra atual (0 = no corte de
+      baixo, 1 = no corte de cima).
+    - ``<indicador>_menos_inde``: diferença de cada indicador para o INDE do aluno. Indicador
+      muito acima do INDE tende a puxar o INDE do ano seguinte para cima, e vice-versa.
+    """
+
+    def __init__(self, cuts=(6.0, 7.0, 8.0), topo=10.0, components=DERIVED_COMPONENTS):
+        self.cuts = cuts
+        self.topo = topo
+        self.components = components
+
+    def new_columns(self) -> list[str]:
+        return ["dist_corte_superior", "posicao_faixa"] + [
+            f"{c}_menos_inde" for c in self.components
+        ]
+
+    def fit(self, X: pd.DataFrame, y=None):
+        missing = [c for c in ("inde", *self.components) if c not in X.columns]
+        if missing:
+            raise KeyError(f"Colunas necessárias para as features derivadas: {missing}")
+        self.feature_names_in_ = np.asarray(list(X.columns), dtype=object)
+        self.n_features_in_ = len(X.columns)
+        return self
+
+    def transform(self, X: pd.DataFrame) -> pd.DataFrame:
+        out = X.copy()
+        inde = pd.to_numeric(out["inde"], errors="coerce").to_numpy(dtype=float)
+        bounds = np.asarray(sorted(float(c) for c in self.cuts) + [float(self.topo)])
+        idx = np.searchsorted(bounds[:-1], inde, side="right") - 1
+        valid = (idx >= 0) & ~np.isnan(inde)
+        safe = np.clip(idx, 0, len(bounds) - 2)
+        lower = np.where(valid, bounds[safe], np.nan)
+        upper = np.where(valid, bounds[safe + 1], np.nan)
+        out["dist_corte_superior"] = upper - inde
+        out["posicao_faixa"] = np.clip((inde - lower) / (upper - lower), 0.0, 1.0)
+        for c in self.components:
+            out[f"{c}_menos_inde"] = pd.to_numeric(out[c], errors="coerce").to_numpy(float) - inde
+        return out
+
+    def get_feature_names_out(self, input_features=None):
+        return np.asarray(list(self.feature_names_in_) + self.new_columns(), dtype=object)
 
 
 # ---------------------------------------------------------------------------
