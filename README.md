@@ -135,6 +135,9 @@ tela):
 python -m src.train "data/raw/BASE DE DADOS PEDE - DATATHON.xlsx"
 ```
 
+Os números da tabela saíram do scikit-learn 1.10; outras versões mudam um pouco o gradient
+boosting (com o 1.5.2: validação PR-AUC 0,376, teste 0,510), sem mudar a decisão do gate.
+
 ## Estrutura do repositório
 
 ```

@@ -77,6 +77,9 @@ Resultados com a base completa (execução local de 14/12/2026, mesmo código do
   ao corte). Na validação perde da distância ao corte em PR-AUC (0,366 contra 0,405) e ROC-AUC
   (0,604 contra 0,661) e tem Brier skill negativo. Pela regra definida antes, o candidato não
   pode ser promovido.
+- **Versão das bibliotecas:** os números acima saíram do scikit-learn 1.10. Com o 1.5.2 o
+  gradient boosting fica um pouco diferente (validação PR-AUC 0,376, teste 0,510), e o gate
+  continua reprovado. As versões usadas ficam registradas como parâmetros no run do MLflow.
 - **Leitura:** com só 522 pares de treino (2022→23, sem IPP e sem histórico do ano anterior),
   nenhum candidato supera a regra simples da distância ao corte. Com 2022→24 no treino, o
   gradient boosting passa a ganhar dela no teste. O ganho existe, mas não foi demonstrado nas

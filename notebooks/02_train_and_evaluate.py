@@ -50,7 +50,7 @@ import pandas as pd
 
 from src.config import full_table_name, load_config
 from src.evaluate import gate_table
-from src.features import target_by_split
+from src.features import TARGET, target_by_split
 from src.train import (
     feature_lists,
     find_champion_run,
@@ -98,6 +98,8 @@ print("Commit do código:", GIT_COMMIT or "desconhecido (o MLflow ainda registra
 # COMMAND ----------
 
 gold = spark.table(full_table_name(cfg, "features")).toPandas()  # noqa: F821
+gold[TARGET] = gold[TARGET].astype("int64")
+gold["ano"] = gold["ano"].astype("int64")
 numeric, categorical = feature_lists(cfg)  # também checa vazamento
 print(f"{len(gold)} pares | {len(numeric)} numéricas + {len(categorical)} categórica(s)")
 display(target_by_split(gold))  # noqa: F821

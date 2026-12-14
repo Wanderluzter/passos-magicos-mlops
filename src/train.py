@@ -33,9 +33,11 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import sklearn
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.feature_selection import VarianceThreshold
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
@@ -172,7 +174,10 @@ def make_gradient_boosting(numeric: list[str], categorical: list[str], seed: int
     """Gradient boosting raso (HistGradientBoosting trata nulos nas numéricas sozinho)."""
     prep = ColumnTransformer(
         [
-            ("num", "passthrough", numeric),
+            # VarianceThreshold descarta colunas todas nulas ou constantes no treino (ipp e
+            # histórico em 2022->23), que quebram o binning do HistGradientBoosting em
+            # versões do scikit-learn anteriores à 1.10; os nulos das demais ficam como estão.
+            ("num", VarianceThreshold(0.0), numeric),
             (
                 "cat",
                 OneHotEncoder(handle_unknown="ignore", sparse_output=False),
@@ -635,6 +640,8 @@ def log_experiment(
                 "recall_alvo": cfg["training"]["threshold"]["target_recall"],
                 "cv_folds": cfg["validation"].get("cv_folds", 5),
                 "seed": cfg["project"]["random_seed"],
+                "sklearn_version": sklearn.__version__,
+                "mlflow_version": mlflow.__version__,
                 **{f"n_{s}": int(v["n"]) for s, v in res.sizes.items()},
             }
         )
