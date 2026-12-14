@@ -6,21 +6,31 @@ project:
   random_seed: 42
 
 databricks:
-  # Unity Catalog (ajuste para o catálogo/esquema disponíveis no seu workspace)
+  # Unity Catalog. Padrão da Free Edition: catálogo "workspace", schema "default".
+  # Ajuste se usar outro catálogo/schema no seu workspace.
   catalog: workspace
-  schema: passos_magicos
+  schema: default
   tables:
     bronze: pede_bronze          # dados brutos, como ingeridos
     silver: pede_silver          # dados limpos e validados
     features: pede_features      # tabela de features para treino
     predictions: pede_predictions  # log de previsões (monitoramento)
-  volume_path: /Volumes/workspace/passos_magicos/raw  # onde o arquivo original é carregado
+  volume_path: /Volumes/workspace/default/raw  # onde o arquivo original é carregado
 
 mlflow:
   experiment_name: /Shared/tech-challenge-5-datathon
   # Nome no Unity Catalog: <catalog>.<schema>.<model>
-  registered_model_name: workspace.passos_magicos.modelo_passos_magicos
+  registry_uri: databricks-uc
+  registered_model_name: workspace.default.modelo_passos_magicos
   champion_alias: champion
+
+serving:
+  # Deploy principal: endpoint REST de Model Serving apontando para a versão aprovada no UC.
+  # URL de inferência: https://<DATABRICKS_HOST>/serving-endpoints/<endpoint_name>/invocations
+  # O host e o token vêm só de variáveis de ambiente ou Databricks Secrets, nunca deste arquivo.
+  endpoint_name: passos_magicos_endpoint   # pode ser sobrescrito por SERVING_ENDPOINT_NAME
+  workload_size: Small
+  scale_to_zero_enabled: true
 
 problem:
   # A DEFINIR (Requisito 1): alvo, unidade de análise e momento da previsão

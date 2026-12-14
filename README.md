@@ -65,12 +65,13 @@ tech-challenge-5-datathon/
 │   ├── train.py              # baseline, candidatos, log no MLflow
 │   ├── evaluate.py           # métricas e quality gate
 │   ├── predict.py            # validação de entrada e inferência
-│   ├── client.py             # cliente REST do Model Serving
+│   ├── client.py             # cliente do endpoint de Model Serving (mlflow ou REST)
 │   └── monitoring.py         # PSI / drift e log de previsões
 ├── tests/
 │   ├── test_input_validation.py
 │   ├── test_data_quality.py
-│   └── test_quality_gate.py
+│   ├── test_quality_gate.py
+│   └── test_client.py
 ├── docs/
 │   ├── architecture.md
 │   ├── model_card.md
@@ -143,18 +144,38 @@ O modelo do TXT de entrega está em [`docs/entregaveis.txt`](docs/entregaveis.tx
 
 ## Limitações do ambiente
 
-A disponibilidade de Unity Catalog, Model Serving, jobs e serverless varia na Free Edition.
-Registrar aqui o que foi verificado no workspace:
+A disponibilidade de recursos varia na Free Edition. O que foi verificado no workspace:
 
-| Recurso | Disponível? | Alternativa usada |
+| Recurso | Disponível? | Como é usado |
 |---|---|---|
-| Unity Catalog | A VERIFICAR | |
-| Registro de modelos | A VERIFICAR | |
-| Model Serving | A VERIFICAR | |
+| Unity Catalog | Sim | Catálogo `workspace`, schema `default` (configurável) |
+| Registro de modelos | Sim, no UC (`databricks-uc`) | `workspace.default.<modelo>` com alias `champion` |
+| Model Serving | Sim (Small, scale to zero) | Endpoint REST com a versão aprovada |
 | Jobs agendados | A VERIFICAR | |
 
-Se o Model Serving não estiver acessível, a inferência é demonstrada com o modelo carregado
-do registro (notebook 03), sem alegar deploy em endpoint.
+### Deploy e consumo
+
+O deploy principal é um endpoint de **Model Serving** servindo a versão do modelo registrada
+no Unity Catalog. A inferência é feita em:
+
+```
+https://<DATABRICKS_HOST>/serving-endpoints/<endpoint>/invocations
+```
+
+com corpo `{"dataframe_records": [{...}]}`. Dentro do workspace:
+
+```python
+from mlflow.deployments import get_deploy_client
+client = get_deploy_client("databricks")
+client.predict(endpoint="<endpoint>", inputs={"dataframe_records": [{...}]})
+```
+
+De fora do workspace, use `python -m src.client` com `DATABRICKS_HOST` e `DATABRICKS_TOKEN`
+definidos como variáveis de ambiente. O nome do endpoint fica em `configs/config.yaml`
+(`serving.endpoint_name`) ou em `SERVING_ENDPOINT_NAME`.
+
+**Plano B:** se o endpoint ficar indisponível, o notebook 03 traz a inferência em lote com o
+modelo carregado do registro. Nesse caso a entrega registra que não houve deploy em endpoint.
 
 ## Segurança e privacidade
 

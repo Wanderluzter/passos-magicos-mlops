@@ -26,7 +26,7 @@ Quality gate (critérios definidos antes) ──► rejeita ou aprova
 Registro no Unity Catalog (nome, versão, assinatura, alias "champion")
         │
         ▼
-Deploy: Model Serving (se disponível) ou alternativa documentada
+Deploy: endpoint de Model Serving (plano B: inferência em lote)
         │
         ▼
 Consumo: src/client.py / notebook 03  ──► log de previsões ──► monitoramento
@@ -47,7 +47,10 @@ Consumo: src/client.py / notebook 03  ──► log de previsões ──► moni
 
 | Recurso | Disponível na Free Edition? | Decisão / alternativa |
 |---|---|---|
-| Unity Catalog | A VERIFICAR | |
-| Model Registry (UC) | A VERIFICAR | |
-| Model Serving | A VERIFICAR | |
+| Unity Catalog | Sim | Catálogo `workspace`, schema `default` (configurável) |
+| Model Registry (UC) | Sim (`databricks-uc`) | Versão aprovada com alias `champion` |
+| Model Serving | Sim (Small, scale to zero) | Deploy principal: endpoint REST `/serving-endpoints/<endpoint>/invocations` |
 | Jobs agendados | A VERIFICAR | |
+
+Plano B, só se o endpoint ficar indisponível: inferência em lote com o modelo carregado do
+registro (notebook 03), registrando que não houve deploy em endpoint.
