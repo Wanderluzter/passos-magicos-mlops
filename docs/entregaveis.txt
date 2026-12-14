@@ -1,0 +1,15 @@
+DATATHON FASE 5 - PASSOS MÁGICOS
+Arquivo TXT de entrega com links e evidências. Não incluir tokens, senhas, chaves ou credenciais.
+
+Grupo: A PREENCHER
+
+01. Repositório GitHub: A PREENCHER
+02. Pipeline de dados e features (notebook/tabelas/evidências de qualidade): A PREENCHER
+03. Experimentos MLflow (link ou capturas dos runs): A PREENCHER
+04. Modelo registrado (nome, versão, assinatura): A PREENCHER
+05. Quality gate documentado (critérios, resultado, justificativa): A PREENCHER
+06. Deploy e inferência (endpoint ou alternativa, entrada e saída reais): A PREENCHER
+07. Aplicação ou cliente de consumo: A PREENCHER
+08. Monitoramento e governança: A PREENCHER
+09. Relatório técnico e apresentação (PPT ou PDF): A PREENCHER
+10. Vídeo demonstrativo (até 5 min): A PREENCHER

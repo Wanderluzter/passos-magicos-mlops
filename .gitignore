@@ -1,0 +1,42 @@
+# Dados: nunca versionar a base de alunos
+data/raw/*
+data/interim/*
+data/processed/*
+data/external/*
+!data/**/.gitkeep
+*.csv
+*.xlsx
+*.xls
+*.parquet
+
+# Artefatos locais de modelo e MLflow
+models/*
+!models/.gitkeep
+mlruns/
+mlartifacts/
+
+# Segredos e configuração local
+.env
+.databrickscfg
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# Editores e SO
+.vscode/
+.idea/
+.DS_Store

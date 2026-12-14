@@ -1,0 +1,67 @@
+# Configuração central do pipeline.
+# Itens marcados com "A DEFINIR" dependem da análise dos dados e da decisão da equipe.
+
+project:
+  name: tech-challenge-5-datathon
+  random_seed: 42
+
+databricks:
+  # Unity Catalog (ajuste para o catálogo/esquema disponíveis no seu workspace)
+  catalog: workspace
+  schema: passos_magicos
+  tables:
+    bronze: pede_bronze          # dados brutos, como ingeridos
+    silver: pede_silver          # dados limpos e validados
+    features: pede_features      # tabela de features para treino
+    predictions: pede_predictions  # log de previsões (monitoramento)
+  volume_path: /Volumes/workspace/passos_magicos/raw  # onde o arquivo original é carregado
+
+mlflow:
+  experiment_name: /Shared/tech-challenge-5-datathon
+  # Nome no Unity Catalog: <catalog>.<schema>.<model>
+  registered_model_name: workspace.passos_magicos.modelo_passos_magicos
+  champion_alias: champion
+
+problem:
+  # A DEFINIR (Requisito 1): alvo, unidade de análise e momento da previsão
+  task_type: classification     # classification | regression  (A DEFINIR)
+  target: null                  # ex.: coluna derivada do IPV ou de acompanhamento (A DEFINIR)
+  unit_of_analysis: null        # ex.: aluno-ano (A DEFINIR)
+  prediction_moment: null       # ex.: início do ano letivo (A DEFINIR)
+  id_columns: []                # identificadores: nunca usar como feature
+  time_column: ano              # A CONFIRMAR com o dicionário de dados
+
+features:
+  # Rascunho com os indicadores citados no enunciado. Confirmar nomes, tipos e
+  # disponibilidade no momento da previsão antes de usar.
+  numeric: [IAN, IDA, IEG, IAA, IPS, IPP]
+  categorical: [fase]
+  # Colunas proibidas como feature por risco de vazamento (ex.: o próprio alvo,
+  # indicadores compostos que o contêm ou dados posteriores ao momento da previsão).
+  forbidden: [INDE, IPV]        # A REVISAR após definir o alvo
+
+# Esquema de entrada aceito pelo modelo implantado (usado em src/predict.py).
+# Faixas são suposições a confirmar com o dicionário de dados.
+input_schema:
+  IAN: {type: float, min: 0, max: 10, nullable: false}
+  IDA: {type: float, min: 0, max: 10, nullable: false}
+  IEG: {type: float, min: 0, max: 10, nullable: false}
+  IAA: {type: float, min: 0, max: 10, nullable: false}
+  IPS: {type: float, min: 0, max: 10, nullable: false}
+  IPP: {type: float, min: 0, max: 10, nullable: false}
+  fase: {type: int, min: 0, max: 9, nullable: false}
+
+validation:
+  strategy: temporal            # temporal | group_kfold por aluno (A DEFINIR)
+  test_size: 0.2
+
+# Quality gate (Requisito 6): definir ANTES de treinar e não alterar depois de ver os resultados.
+quality_gate:
+  primary_metric: null          # ex.: pr_auc ou recall (A DEFINIR)
+  min_primary_metric: null      # valor mínimo absoluto (A DEFINIR)
+  min_improvement_over_baseline: null  # ganho mínimo sobre o baseline (A DEFINIR)
+  secondary_constraints: {}     # ex.: {precision: 0.5} (A DEFINIR)
+
+monitoring:
+  psi_alert_threshold: 0.2
+  psi_warning_threshold: 0.1
