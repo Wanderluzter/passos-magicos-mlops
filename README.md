@@ -43,7 +43,7 @@ Indicadores da base: IAN, IDA, IEG, IAA, IPS, IPP, IPV e INDE, além de ano e fa
 ## Estrutura do repositório
 
 ```
-tech-challenge-5-datathon/
+passos-magicos-mlops/
 ├── README.md
 ├── Makefile                  # atalhos: install, test, lint, clean
 ├── pyproject.toml            # metadados do pacote, pytest e ruff
@@ -86,8 +86,8 @@ tech-challenge-5-datathon/
 ### 1. Localmente (testes e desenvolvimento)
 
 ```bash
-git clone https://github.com/Wanderluzter/tech-challenge-5-datathon.git
-cd tech-challenge-5-datathon
+git clone https://github.com/Wanderluzter/passos-magicos-mlops.git
+cd passos-magicos-mlops
 python -m venv .venv && source .venv/bin/activate
 make install-dev
 make test

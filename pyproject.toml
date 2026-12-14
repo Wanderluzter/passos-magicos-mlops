@@ -3,7 +3,7 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tech-challenge-5-datathon"
+name = "passos-magicos-mlops"
 version = "0.1.0"
 description = "Pipeline de ML reproduzível na Databricks para o Datathon Passos Mágicos (Pós Tech FIAP, Fase 5)"
 readme = "README.md"

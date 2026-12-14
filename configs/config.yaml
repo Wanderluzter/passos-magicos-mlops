@@ -2,7 +2,7 @@
 # Itens marcados com "A DEFINIR" dependem da análise dos dados e da decisão da equipe.
 
 project:
-  name: tech-challenge-5-datathon
+  name: passos-magicos-mlops
   random_seed: 42
 
 databricks:
@@ -18,7 +18,7 @@ databricks:
   volume_path: /Volumes/workspace/default/raw  # onde o arquivo original é carregado
 
 mlflow:
-  experiment_name: /Shared/tech-challenge-5-datathon
+  experiment_name: /Shared/passos-magicos-mlops
   # Nome no Unity Catalog: <catalog>.<schema>.<model>
   registry_uri: databricks-uc
   registered_model_name: workspace.default.modelo_passos_magicos
