@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Passos Mágicos · Risco de queda de Pedra (Datathon FIAP)</title>
+  <meta name="description" content="Pipeline de MLOps na Databricks que aponta alunos com mais chance de cair de Pedra no ano seguinte. Simulador da regra servida, resultados e quality gate." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%233b82f6'/><path d='M16 6l8 10-8 10-8-10z' fill='white'/></svg>" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <div>
+        <p class="eyebrow">Tech Challenge 5 · Datathon · Pós Tech FIAP</p>
+        <h1>Passos Mágicos: quem pode cair de Pedra no ano que vem?</h1>
+        <p class="lead">Pipeline de machine learning na Databricks, do dado bruto ao endpoint de Model Serving, para apontar logo após o fechamento do PEDE quais alunos têm mais chance de cair de Pedra no ano seguinte e priorizar o acompanhamento preventivo.</p>
+        <div class="badges">
+          <span class="badge">Databricks</span><span class="badge">Delta Lake</span><span class="badge">MLflow</span>
+          <span class="badge">Unity Catalog</span><span class="badge">Model Serving</span><span class="badge">scikit-learn</span>
+          <span class="badge ok">Endpoint servido</span><span class="badge warn">Modelos treinados reprovados no gate</span>
+        </div>
+      </div>
+      <a class="btn" href="https://github.com/Wanderluzter/passos-magicos-mlops" target="_blank" rel="noopener noreferrer">Código no GitHub ↗</a>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="Seções">
+      <button class="tab" role="tab" id="t-sim" aria-controls="simulador">Simulador</button>
+      <button class="tab" role="tab" id="t-res" aria-controls="resultados">Resultados e quality gate</button>
+      <button class="tab" role="tab" id="t-pipe" aria-controls="pipeline">Pipeline</button>
+      <button class="tab" role="tab" id="t-uso" aria-controls="uso">Uso responsável</button>
+    </nav>
+
+    <!-- SIMULADOR -->
+    <section class="panel" id="simulador" role="tabpanel" aria-labelledby="t-sim">
+      <div class="grid g2">
+        <div class="card">
+          <h2>Teste a regra servida</h2>
+          <p>Mesma lógica do modelo no endpoint <code>passos_magicos_endpoint</code>: a Pedra atual sai do INDE (cortes 6, 7 e 8), e a chance de queda vem de uma regressão logística sobre a distância do INDE ao corte de baixo da faixa.</p>
+          <div class="field" style="margin-top:14px">
+            <label for="inde">INDE do aluno no ano t: <b id="inde-out" class="mono">6.15</b></label>
+            <input type="range" id="inde" min="0" max="10" step="0.01" value="6.15" />
+            <div class="row" style="margin-top:8px">
+              <input type="number" id="inde-num" min="0" max="10" step="0.01" value="6.15" aria-label="INDE (número)" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="fase">Fase no ano t</label>
+            <select id="fase"></select>
+          </div>
+          <p class="small muted">Exemplos sintéticos:</p>
+          <div class="chips" id="exemplos"></div>
+          <p class="small muted" style="margin-top:14px">Roda inteiro no seu navegador, sem chamar a Databricks e sem nenhum dado de aluno real.</p>
+        </div>
+
+        <div class="card" aria-live="polite">
+          <h2>Resposta</h2>
+          <div id="erro" class="note" hidden></div>
+          <div id="saida">
+            <div class="grid g2" style="margin:12px 0">
+              <div class="stat"><div class="k">Pedra atual</div><div class="v" id="o-pedra">–</div><div class="d" id="o-dist">–</div></div>
+              <div class="stat"><div class="k">Chance de queda</div><div class="v" id="o-prob">–</div><div class="d" id="o-thr">–</div></div>
+            </div>
+            <div id="o-sinal" class="badge" style="display:inline-block;margin-bottom:12px">–</div>
+            <p id="o-leitura"></p>
+            <svg id="curva" viewBox="0 0 520 220" role="img" aria-label="Chance de queda conforme o INDE" style="width:100%;height:auto;margin-top:6px"></svg>
+          </div>
+          <details style="margin-top:10px">
+            <summary class="small muted" style="cursor:pointer">Ver a resposta como o endpoint devolve (JSON)</summary>
+            <pre id="o-json" style="margin-top:8px"></pre>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- RESULTADOS -->
+    <section class="panel" id="resultados" role="tabpanel" aria-labelledby="t-res" hidden>
+      <div class="grid g4">
+        <div class="card stat"><div class="k">Pares de treino</div><div class="v">522</div><div class="d">2022→23</div></div>
+        <div class="card stat"><div class="k">Validação</div><div class="v">636</div><div class="d">2023→24</div></div>
+        <div class="card stat"><div class="k">Teste</div><div class="v">657</div><div class="d">2024→25</div></div>
+        <div class="card stat"><div class="k">Métrica principal</div><div class="v">PR-AUC</div><div class="d">a classe positiva é minoria (27% a 34%)</div></div>
+      </div>
+
+      <div class="section">
+        <h2>Comparação dos modelos</h2>
+        <p class="lead">Validação temporal: hiperparâmetros por GroupKFold por aluno no treino, escolha na validação e uma única confirmação no teste. Threshold escolhido na validação para recall de pelo menos 0,70.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Etapa</th><th>Modelo</th><th class="num">ROC-AUC</th><th class="num">PR-AUC</th><th class="num">Recall</th><th class="num">Precisão</th><th class="num">Sinalizados</th></tr></thead>
+            <tbody id="tabela-modelos"></tbody>
+          </table>
+        </div>
+        <p class="small muted" style="margin-top:8px">Base completa, execução local de 14/12/2026 com o mesmo código do notebook 02 (scikit-learn 1.10). Linha destacada: a regra que virou a versão servida.</p>
+      </div>
+
+      <div class="section grid g2">
+        <div class="card">
+          <h3>Quality gate, fixado antes do treino</h3>
+          <ul class="dots">
+            <li>PR-AUC de pelo menos o melhor baseline + 0,01</li>
+            <li>ROC-AUC de pelo menos o melhor baseline</li>
+            <li>Recall de pelo menos 0,60 e Brier skill de pelo menos 0</li>
+            <li>Na validação <b>e</b> no teste</li>
+          </ul>
+          <p style="margin-top:10px"><span class="badge bad">Reprovado nas duas rodadas</span></p>
+        </div>
+        <div class="card">
+          <h3>Por que a regra é a versão servida</h3>
+          <p>Nenhum candidato venceu a distância ao corte na validação 2023→24. O campeão da rodada 2 (gradient boosting com features derivadas) ganhou no teste, mas o gate exige as duas janelas, e o protocolo não permite uma terceira rodada sobre o mesmo teste.</p>
+          <p>Por isso o modelo com alias <code>champion</code> no Unity Catalog é a própria referência que venceu. O gradient boosting fica registrado sem alias, com a tag <code>quality_gate=reprovado</code>, só para rastreabilidade.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- PIPELINE -->
+    <section class="panel" id="pipeline" role="tabpanel" aria-labelledby="t-pipe" hidden>
+      <p class="lead" style="margin-bottom:14px">Clique em cada etapa. Todo o ciclo roda na Databricks Free Edition, em três notebooks e no pacote <code>src/</code> com testes e CI.</p>
+      <div class="flow" id="flow"></div>
+      <div class="card" style="margin-top:14px" id="flow-detail"></div>
+    </section>
+
+    <!-- USO RESPONSÁVEL -->
+    <section class="panel" id="uso" role="tabpanel" aria-labelledby="t-uso" hidden>
+      <div class="grid g2">
+        <div class="card">
+          <h3>Como usar o sinal</h3>
+          <ul class="dots">
+            <li>É um sinal de apoio à investigação pedagógica, não um rótulo sobre o estudante.</li>
+            <li>Comunicar a chance junto com o aviso de uso, nunca só o sim ou não.</li>
+            <li>Correlação não é causa: a distância ao corte também carrega regressão à média.</li>
+            <li>Grupos com menos de 20 alunos não sustentam conclusão.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Limitações conhecidas</h3>
+          <ul class="dots">
+            <li>Primeira janela de treino pequena (522 pares), sem IPP e sem histórico de 2022.</li>
+            <li>Taxa de queda maior em 2024→25 (34,4%) e fases reestruturadas em 2025: drift.</li>
+            <li>Só entram alunos avaliados em dois anos seguidos.</li>
+            <li>A regra só vê a posição do INDE na faixa. Mudança nos cortes ou na fórmula do INDE exige reajuste.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Privacidade</h3>
+          <p>A base do PEDE não é versionada no repositório. Nome, RA, data de nascimento, avaliadores, escola e turma saem já na camada silver. Esta página não usa nenhum dado de aluno: os exemplos são sintéticos e as métricas são agregadas.</p>
+        </div>
+        <div class="card">
+          <h3>Monitoramento</h3>
+          <p>Cada previsão vai para a tabela <code>pede_predictions</code>. O plano acompanha PSI das entradas, taxa de recusa e de alerta, e a qualidade real no ciclo seguinte, com gatilhos para reavaliar ou trocar o modelo.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>Datathon da Fase 5 · Pós Tech FIAP AI Scientist · Associação Passos Mágicos</span>
+      <span>Métricas agregadas do model card do repositório · simulação no navegador</span>
+    </footer>
+  </div>
+  <script src="assets/tabs.js"></script>
+  <script src="assets/regra.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>
