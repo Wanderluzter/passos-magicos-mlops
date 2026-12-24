@@ -24,6 +24,7 @@ O ciclo completo coberto pelo projeto:
 - [Treino e avaliação](#treino-e-avaliação)
 - [Registro, deploy e consumo](#registro-deploy-e-consumo)
 - [Monitoramento](#monitoramento)
+- [Página de demonstração](#página-de-demonstração)
 - [Estrutura do repositório](#estrutura-do-repositório)
 - [Como reproduzir](#como-reproduzir)
 - [Requisitos obrigatórios](#requisitos-obrigatórios)
@@ -206,6 +207,21 @@ mostra volume, taxa de recusa, taxa de alerta, PSI de `inde`, distância e proba
 referência 2022→24 e a qualidade quando o rótulo chega. Limites, ações e privacidade em
 [`docs/monitoring_plan.md`](docs/monitoring_plan.md).
 
+## Página de demonstração
+
+A pasta `site/` tem uma página estática (HTML, CSS e JavaScript, sem build) para mostrar o
+projeto fora da Databricks: um simulador da regra servida, a tabela de resultados com o quality
+gate, o pipeline e as notas de uso responsável. A regra roda no navegador (`site/assets/regra.js`,
+port de `src/serving.py` com os parâmetros do model card), então a página não chama o endpoint,
+não precisa de token e não usa dado de aluno: os exemplos são sintéticos e as métricas são
+agregadas. A probabilidade pode diferir do endpoint na terceira casa decimal, porque o model card
+arredonda o intercepto e o coeficiente.
+
+Para publicar na Vercel, importe o repositório sem mudar nada: o `vercel.json` da raiz não roda
+instalação nem build e serve só a pasta `site/`. Para ver localmente:
+`python -m http.server -d site 8000`. Nada no pipeline, nos notebooks, nos testes ou no CI
+depende dessa pasta.
+
 ## Estrutura do repositório
 
 ```
@@ -251,6 +267,8 @@ passos-magicos-mlops/
 │   ├── monitoring_plan.md
 │   └── entregaveis.txt       # modelo do TXT de entrega
 ├── models/                   # artefatos locais (ignorados pelo Git)
+├── site/                     # página de demonstração estática (Vercel)
+├── vercel.json               # serve só site/, sem instalar nem buildar nada
 └── reports/figures/          # gráficos para relatório e apresentação
 ```
 
